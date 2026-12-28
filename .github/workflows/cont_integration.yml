@@ -29,7 +29,6 @@ jobs:
           - async-https
           - async-https-native
           - async-https-rustls
-          - async-https-rustls-manual-roots
     env:
       # the version in the flake
       BITCOIND_VERSION: "32.1"

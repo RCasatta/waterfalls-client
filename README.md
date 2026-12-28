@@ -95,7 +95,6 @@ by default.
   - `async-https`: with TLS, using the default backend of `reqwest`
   - `async-https-native`: with TLS, using the library of the platform
   - `async-https-rustls`: with TLS, using `rustls`
-  - `async-https-rustls-manual-roots`: with TLS, using `rustls` without root certificates
 
 The minimum Rust version is 1.88.0.
 

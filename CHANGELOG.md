@@ -34,6 +34,8 @@ The tags up to `v0.9.0` are releases of `esplora-client`, which this crate is a 
 
 ### Removed
 
+- The feature `async-https-rustls-manual-roots`. `Builder` can't set the certificates, so it was useful
+  only with `AsyncClient::from_client`: enable the features of `reqwest` you need in your crate instead.
 - The types coming from Esplora that no method returned: `PrevOut`, `Vin`, `Vout`, `MerkleProof`,
   `OutputStatus`, `BlockStatus`, `Tx`, `BlockTime`, `BlockSummary`, `AddressStats` and `AddressTxsSummary`.
 - `Error::HeaderHeightNotFound`, `Error::HeaderHashNotFound` and `Error::InvalidResponse`, which were
