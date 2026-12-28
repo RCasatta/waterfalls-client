@@ -126,3 +126,69 @@ async fn header_that_is_not_hex_is_an_error_async() {
     let result = client.get_header_by_hash(&block_hash()).await;
     assert!(matches!(result, Err(Error::HexToBytes(_))), "{result:?}");
 }
+
+#[cfg(feature = "blocking")]
+#[test]
+fn waterfalls_is_retried_blocking() {
+    let (builder, requests) = serve(&[(503, "BlockchainChanged"), (200, EMPTY_HISTORY)]);
+    let client = builder.max_retries(1).build_blocking();
+    client.waterfalls("a/<0;1>/*").unwrap();
+    let targets: Vec<_> = requests.iter().map(|r| r.target).collect();
+    assert_eq!(targets.len(), 2);
+    assert_eq!(targets[0], targets[1]);
+
+    let (builder, _requests) = serve(&[(503, "first"), (503, "second")]);
+    let client = builder.max_retries(1).build_blocking();
+    let result = client.waterfalls("descriptor");
+    assert!(
+        matches!(&result, Err(Error::HttpResponse { status: 503, message }) if message == "second"),
+        "{result:?}"
+    );
+}
+
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn waterfalls_is_retried_async() {
+    let (builder, requests) = serve(&[(503, "BlockchainChanged"), (200, EMPTY_HISTORY)]);
+    let client = builder.max_retries(1).build_async().unwrap();
+    client.waterfalls("a/<0;1>/*").await.unwrap();
+    let targets: Vec<_> = requests.iter().map(|r| r.target).collect();
+    assert_eq!(targets.len(), 2);
+    assert_eq!(targets[0], targets[1]);
+
+    let (builder, _requests) = serve(&[(503, "first"), (503, "second")]);
+    let client = builder.max_retries(1).build_async().unwrap();
+    let result = client.waterfalls("descriptor").await;
+    assert!(
+        matches!(&result, Err(Error::HttpResponse { status: 503, message }) if message == "second"),
+        "{result:?}"
+    );
+}
+
+/// The outcome of the first attempt may be unknown.
+#[cfg(feature = "blocking")]
+#[test]
+fn broadcast_is_not_retried_blocking() {
+    let (builder, requests) = serve(&[(503, ""), (200, "")]);
+    let result = builder.build_blocking().broadcast(&tx());
+    assert!(matches!(
+        result,
+        Err(Error::HttpResponse { status: 503, .. })
+    ));
+    assert!(requests.recv().is_ok());
+    assert!(requests.try_recv().is_err());
+}
+
+/// The outcome of the first attempt may be unknown.
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn broadcast_is_not_retried_async() {
+    let (builder, requests) = serve(&[(503, ""), (200, "")]);
+    let result = builder.build_async().unwrap().broadcast(&tx()).await;
+    assert!(matches!(
+        result,
+        Err(Error::HttpResponse { status: 503, .. })
+    ));
+    assert!(requests.recv().is_ok());
+    assert!(requests.try_recv().is_err());
+}

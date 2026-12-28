@@ -116,28 +116,28 @@ impl BlockingClient {
         path: &str,
         query_params: &[(&str, &str)],
     ) -> Result<T, Error> {
-        let mut url = format!("{}{}", self.url, path);
+        let mut path_and_query = path.to_string();
         if !query_params.is_empty() {
-            url.push('?');
+            path_and_query.push('?');
             for (i, (key, value)) in query_params.iter().enumerate() {
                 if i > 0 {
-                    url.push('&');
+                    path_and_query.push('&');
                 }
                 // URL encode the key and value to handle special characters
                 let encoded_key = urlencoding::encode(key);
                 let encoded_value = urlencoding::encode(value);
-                url.push_str(&format!("{encoded_key}={encoded_value}"));
+                path_and_query.push_str(&format!("{encoded_key}={encoded_value}"));
             }
         }
 
-        match self.configure(minreq::get(&url))?.send() {
+        match self.get_with_retry(&path_and_query) {
             Ok(resp) if !is_status_ok(resp.status_code) => {
                 let status = u16::try_from(resp.status_code).map_err(Error::StatusCode)?;
                 let message = resp.as_str().unwrap_or_default().to_string();
                 Err(Error::HttpResponse { status, message })
             }
             Ok(resp) => Ok(resp.json::<T>()?),
-            Err(e) => Err(Error::Minreq(e)),
+            Err(e) => Err(e),
         }
     }
 
@@ -269,14 +269,14 @@ impl BlockingClient {
         self.get_response_str(&path)
     }
 
-    /// Sends a GET request to the given `url`, retrying failed attempts
+    /// Sends a GET request to the given `path`, retrying failed attempts
     /// for retryable error codes until max retries hit.
-    fn get_with_retry(&self, url: &str) -> Result<Response, Error> {
+    fn get_with_retry(&self, path: &str) -> Result<Response, Error> {
         let mut delay = BASE_BACKOFF_MILLIS;
         let mut attempts = 0;
 
         loop {
-            match self.get_request(url)?.send()? {
+            match self.get_request(path)?.send()? {
                 resp if attempts < self.max_retries && is_status_retryable(resp.status_code) => {
                     thread::sleep(delay);
                     attempts += 1;

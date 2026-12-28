@@ -96,7 +96,7 @@ impl<S: Sleeper> AsyncClient<S> {
     /// [`bitcoin::consensus::Decodable`] deserialization.
     async fn get_response<T: Decodable>(&self, path: &str) -> Result<T, Error> {
         let url = format!("{}{}", self.url, path);
-        let response = self.get_with_retry(&url).await?;
+        let response = self.get_with_retry(&url, &[]).await?;
 
         if !response.status().is_success() {
             return Err(Error::HttpResponse {
@@ -129,11 +129,7 @@ impl<S: Sleeper> AsyncClient<S> {
         query_params: &[(&str, &str)],
     ) -> Result<T, Error> {
         let url = format!("{}{}", self.url, path);
-        let mut request = self.client.get(&url);
-        for (key, value) in query_params {
-            request = request.query(&[(key, value)]);
-        }
-        let response = request.send().await?;
+        let response = self.get_with_retry(&url, query_params).await?;
 
         if !response.status().is_success() {
             return Err(Error::HttpResponse {
@@ -158,7 +154,7 @@ impl<S: Sleeper> AsyncClient<S> {
     /// [`bitcoin::consensus::Decodable`] deserialization.
     async fn get_response_hex<T: Decodable>(&self, path: &str) -> Result<T, Error> {
         let url = format!("{}{}", self.url, path);
-        let response = self.get_with_retry(&url).await?;
+        let response = self.get_with_retry(&url, &[]).await?;
 
         if !response.status().is_success() {
             return Err(Error::HttpResponse {
@@ -181,7 +177,7 @@ impl<S: Sleeper> AsyncClient<S> {
     /// This function will return an error either from the HTTP client.
     async fn get_response_text(&self, path: &str) -> Result<String, Error> {
         let url = format!("{}{}", self.url, path);
-        let response = self.get_with_retry(&url).await?;
+        let response = self.get_with_retry(&url, &[]).await?;
 
         if !response.status().is_success() {
             return Err(Error::HttpResponse {
@@ -338,14 +334,18 @@ impl<S: Sleeper> AsyncClient<S> {
         &self.client
     }
 
-    /// Sends a GET request to the given `url`, retrying failed attempts
+    /// Sends a GET request to the given `url` with `query_params`, retrying failed attempts
     /// for retryable error codes until max retries hit.
-    async fn get_with_retry(&self, url: &str) -> Result<Response, Error> {
+    async fn get_with_retry(
+        &self,
+        url: &str,
+        query_params: &[(&str, &str)],
+    ) -> Result<Response, Error> {
         let mut delay = BASE_BACKOFF_MILLIS;
         let mut attempts = 0;
 
         loop {
-            match self.client.get(url).send().await? {
+            match self.client.get(url).query(query_params).send().await? {
                 resp if attempts < self.max_retries && is_status_retryable(resp.status()) => {
                     S::sleep(delay).await;
                     attempts += 1;
