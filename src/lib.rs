@@ -186,6 +186,7 @@ impl Builder {
 
 /// Errors that can happen during a request to `Waterfalls` servers.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// Error during `minreq` HTTP request
     #[cfg(feature = "blocking")]
@@ -207,21 +208,32 @@ pub enum Error {
     HexToBytes(bitcoin::hex::HexToBytesError),
     /// Transaction not found
     TransactionNotFound(Txid),
-    /// Block Header height not found
-    HeaderHeightNotFound(u32),
-    /// Block Header hash not found
-    HeaderHashNotFound(BlockHash),
     /// Invalid HTTP Header name specified
     InvalidHttpHeaderName(String),
     /// Invalid HTTP Header value specified
     InvalidHttpHeaderValue(String),
-    /// The server sent an invalid response
-    InvalidResponse,
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self:?}")
+        match self {
+            #[cfg(feature = "blocking")]
+            Error::Minreq(e) => write!(f, "HTTP request failed: {e}"),
+            #[cfg(feature = "async")]
+            Error::Reqwest(e) => write!(f, "HTTP request failed: {e}"),
+            Error::HttpResponse { status, message } => {
+                write!(f, "the server answered with status {status}: {message}")
+            }
+            Error::Parsing(e) => write!(f, "invalid number: {e}"),
+            Error::StatusCode(e) => write!(f, "invalid HTTP status code: {e}"),
+            Error::BitcoinEncoding(e) => write!(f, "invalid Bitcoin data: {e}"),
+            Error::HexToArray(e) => write!(f, "invalid hex data: {e}"),
+            Error::HexToBytes(e) => write!(f, "invalid hex data: {e}"),
+            Error::TransactionNotFound(txid) => write!(f, "transaction {txid} not found"),
+            Error::InvalidHttpHeaderName(name) => write!(f, "invalid HTTP header name: {name:?}"),
+            // without the value, which may be a secret
+            Error::InvalidHttpHeaderValue(_) => write!(f, "invalid HTTP header value"),
+        }
     }
 }
 
@@ -238,7 +250,25 @@ macro_rules! impl_error {
     };
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            #[cfg(feature = "blocking")]
+            Error::Minreq(e) => Some(e),
+            #[cfg(feature = "async")]
+            Error::Reqwest(e) => Some(e),
+            Error::Parsing(e) => Some(e),
+            Error::StatusCode(e) => Some(e),
+            Error::BitcoinEncoding(e) => Some(e),
+            Error::HexToArray(e) => Some(e),
+            Error::HexToBytes(e) => Some(e),
+            Error::HttpResponse { .. }
+            | Error::TransactionNotFound(_)
+            | Error::InvalidHttpHeaderName(_)
+            | Error::InvalidHttpHeaderValue(_) => None,
+        }
+    }
+}
 #[cfg(feature = "blocking")]
 impl_error!(::minreq::Error, Minreq, Error);
 #[cfg(feature = "async")]
@@ -386,6 +416,26 @@ mod tests {
             has_more: None,
         };
         assert!(!non_empty_response.is_empty());
+    }
+
+    #[test]
+    fn test_error_display_and_source() {
+        use std::error::Error as _;
+
+        let error = Error::HttpResponse {
+            status: 404,
+            message: "CannotFindTx".to_string(),
+        };
+        assert_eq!(
+            error.to_string(),
+            "the server answered with status 404: CannotFindTx"
+        );
+        assert!(error.source().is_none());
+
+        let inner = Txid::from_str("00").unwrap_err();
+        let error = Error::from(inner.clone());
+        assert_eq!(error.to_string(), format!("invalid hex data: {inner}"));
+        assert_eq!(error.source().unwrap().to_string(), inner.to_string());
     }
 
     #[test]
