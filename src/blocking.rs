@@ -61,8 +61,11 @@ impl BlockingClient {
 
     /// Perform a raw HTTP GET request with the given URI `path`.
     pub fn get_request(&self, path: &str) -> Result<Request, Error> {
-        let mut request = minreq::get(format!("{}{}", self.url, path));
+        self.configure(minreq::get(format!("{}{}", self.url, path)))
+    }
 
+    /// Apply the proxy, the timeout and the headers of this client to `request`.
+    fn configure(&self, mut request: Request) -> Result<Request, Error> {
         if let Some(proxy) = &self.proxy {
             let proxy = Proxy::new(proxy.as_str())?;
             request = request.with_proxy(proxy);
@@ -72,10 +75,8 @@ impl BlockingClient {
             request = request.with_timeout(*timeout);
         }
 
-        if !self.headers.is_empty() {
-            for (key, value) in &self.headers {
-                request = request.with_header(key, value);
-            }
+        for (key, value) in &self.headers {
+            request = request.with_header(key, value);
         }
 
         Ok(request)
@@ -129,24 +130,7 @@ impl BlockingClient {
             }
         }
 
-        let mut request = minreq::get(&url);
-
-        if let Some(proxy) = &self.proxy {
-            let proxy = Proxy::new(proxy.as_str())?;
-            request = request.with_proxy(proxy);
-        }
-
-        if let Some(timeout) = &self.timeout {
-            request = request.with_timeout(*timeout);
-        }
-
-        if !self.headers.is_empty() {
-            for (key, value) in &self.headers {
-                request = request.with_header(key, value);
-            }
-        }
-
-        match request.send() {
+        match self.configure(minreq::get(&url))?.send() {
             Ok(resp) if !is_status_ok(resp.status_code) => {
                 let status = u16::try_from(resp.status_code).map_err(Error::StatusCode)?;
                 let message = resp.as_str().unwrap_or_default().to_string();
@@ -249,23 +233,14 @@ impl BlockingClient {
 
     /// Broadcast a [`Transaction`] to Waterfalls
     pub fn broadcast(&self, transaction: &Transaction) -> Result<(), Error> {
-        let mut request = minreq::post(format!("{}/tx", self.url)).with_body(
+        let request = minreq::post(format!("{}/tx", self.url)).with_body(
             serialize(transaction)
                 .to_lower_hex_string()
                 .as_bytes()
                 .to_vec(),
         );
 
-        if let Some(proxy) = &self.proxy {
-            let proxy = Proxy::new(proxy.as_str())?;
-            request = request.with_proxy(proxy);
-        }
-
-        if let Some(timeout) = &self.timeout {
-            request = request.with_timeout(*timeout);
-        }
-
-        match request.send() {
+        match self.configure(request)?.send() {
             Ok(resp) if !is_status_ok(resp.status_code) => {
                 let status = u16::try_from(resp.status_code).map_err(Error::StatusCode)?;
                 let message = resp.as_str().unwrap_or_default().to_string();
