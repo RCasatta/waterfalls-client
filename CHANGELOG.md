@@ -9,6 +9,8 @@ The tags up to `v0.9.0` are releases of `esplora-client`, which this crate is a 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
 ### Fixed
 
 - **The output index in `V::Vout` was one more than the real one.** `V::from_raw(1)` is now `V::Vout(0)`,
