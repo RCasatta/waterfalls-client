@@ -174,6 +174,10 @@ impl BlockingClient {
     }
 
     /// Query the waterfalls endpoint with addresses
+    ///
+    /// The histories are in the order of `addresses`, under the key `addresses`. The ones listed in
+    /// [`WaterfallResponse::has_more`] are truncated, see
+    /// [`waterfalls_address_page`](Self::waterfalls_address_page) for the rest.
     pub fn waterfalls_addresses(&self, addresses: &[Address]) -> Result<WaterfallResponse, Error> {
         let addresses_str = addresses
             .iter()
@@ -182,6 +186,28 @@ impl BlockingClient {
             .join(",");
         let path = "/v4/waterfalls";
         self.get_response_json_with_query(path, &[("addresses", &addresses_str)])
+    }
+
+    /// Query the waterfalls endpoint with an address, for a `page` of its history starting from 0
+    ///
+    /// The address is in [`WaterfallResponse::has_more`] if there is another page. The server
+    /// supports pages after the first for a single address only.
+    ///
+    /// The chain can change between the requests of two pages: compare
+    /// [`WaterfallResponse::tip_meta`] with the one of the first page, and start again from it if
+    /// they are different.
+    pub fn waterfalls_address_page(
+        &self,
+        address: &Address,
+        page: u16,
+    ) -> Result<WaterfallResponse, Error> {
+        self.get_response_json_with_query(
+            "/v4/waterfalls",
+            &[
+                ("addresses", &address.to_string()),
+                ("page", &page.to_string()),
+            ],
+        )
     }
 
     /// Query waterfalls with version-specific parameters

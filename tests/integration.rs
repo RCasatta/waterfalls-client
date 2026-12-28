@@ -667,6 +667,13 @@ fn test_truncated_history_blocking() {
     assert_eq!(txids(&first), expected[..2]);
     assert_eq!(first.has_more, Some(vec![address.to_string()]));
 
+    assert_eq!(client.waterfalls_address_page(&address, 0).unwrap(), first);
+    let last = client.waterfalls_address_page(&address, 1).unwrap();
+    assert_eq!(txids(&last), expected[2..]);
+    assert_eq!(last.page, 1);
+    assert_eq!(last.has_more, None);
+    assert_eq!(last.tip_meta, first.tip_meta);
+
     rt.block_on(test_env.shutdown());
 }
 
@@ -680,6 +687,16 @@ async fn test_truncated_history_async() {
     let first = client.waterfalls_addresses(&addresses).await.unwrap();
     assert_eq!(txids(&first), expected[..2]);
     assert_eq!(first.has_more, Some(vec![address.to_string()]));
+
+    assert_eq!(
+        client.waterfalls_address_page(&address, 0).await.unwrap(),
+        first
+    );
+    let last = client.waterfalls_address_page(&address, 1).await.unwrap();
+    assert_eq!(txids(&last), expected[2..]);
+    assert_eq!(last.page, 1);
+    assert_eq!(last.has_more, None);
+    assert_eq!(last.tip_meta, first.tip_meta);
 
     test_env.shutdown().await;
 }
