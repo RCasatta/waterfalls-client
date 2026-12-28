@@ -117,8 +117,8 @@ impl<'de> Deserialize<'de> for V {
 impl WaterfallResponse {
     pub fn is_empty(&self) -> bool {
         self.txs_seen
-            .iter()
-            .flat_map(|(_, v)| v.iter())
+            .values()
+            .flat_map(|v| v.iter())
             .all(|a| a.is_empty())
     }
 }

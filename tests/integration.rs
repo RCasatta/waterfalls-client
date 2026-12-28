@@ -53,7 +53,7 @@ fn convert_txid(waterfalls_txid: waterfalls::be::Txid) -> bitcoin::Txid {
     waterfalls_txid.bitcoin()
 }
 
-#[cfg(any(feature = "blocking", feature = "async"))]
+#[cfg(feature = "async")]
 fn convert_transaction(
     waterfalls_tx: &waterfalls::be::Transaction,
 ) -> Option<&bitcoin::Transaction> {
@@ -753,8 +753,8 @@ fn assert_result(response: &WaterfallResponse, min_txseens: usize) {
     );
 
     println!(
-        "Found {} transactions (minimum expected: {}), tip: {:?}",
-        total_transactions, min_txseens, response.tip
+        "Found {total_transactions} transactions (minimum expected: {min_txseens}), tip: {:?}",
+        response.tip_meta
     );
 }
 
@@ -768,7 +768,7 @@ fn test_blocking(network: Network, min_txseens: usize) {
 
     // Test waterfalls endpoint with production descriptor
     let result = blocking_client.waterfalls(descriptor).unwrap();
-    println!("Blocking result: {:?}", result);
+    println!("Blocking result: {result:?}");
 
     // Assert the response has the expected number of transactions
     assert_result(&result, min_txseens);
