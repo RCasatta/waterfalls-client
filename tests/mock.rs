@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc::{channel, Receiver};
 
-use waterfalls_client::Builder;
+use waterfalls_client::{Builder, Error};
 
 /// A request received by the mock server.
 struct Request {
@@ -65,6 +65,10 @@ fn tx() -> bitcoin::Transaction {
         .remove(0)
 }
 
+fn block_hash() -> bitcoin::BlockHash {
+    bitcoin::constants::genesis_block(bitcoin::Network::Regtest).block_hash()
+}
+
 fn assert_authorized(requests: Receiver<Request>, expected: &[&str]) {
     for target in expected {
         let request = requests.recv().unwrap();
@@ -104,4 +108,21 @@ async fn headers_are_sent_with_every_request_async() {
     client.waterfalls("descriptor").await.unwrap();
     client.broadcast(&tx()).await.unwrap();
     assert_authorized(requests, &["GET /v1", "GET /v4", "POST /tx"]);
+}
+
+#[cfg(feature = "blocking")]
+#[test]
+fn header_that_is_not_hex_is_an_error_blocking() {
+    let (builder, _requests) = serve(&[(200, "<html>")]);
+    let result = builder.build_blocking().get_header_by_hash(&block_hash());
+    assert!(matches!(result, Err(Error::HexToBytes(_))), "{result:?}");
+}
+
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn header_that_is_not_hex_is_an_error_async() {
+    let (builder, _requests) = serve(&[(200, "<html>")]);
+    let client = builder.build_async().unwrap();
+    let result = client.get_header_by_hash(&block_hash()).await;
+    assert!(matches!(result, Err(Error::HexToBytes(_))), "{result:?}");
 }
