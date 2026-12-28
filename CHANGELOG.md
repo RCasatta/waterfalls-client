@@ -21,6 +21,9 @@ The tags up to `v0.9.0` are releases of `esplora-client`, which this crate is a 
 
 ### Added
 
+- The blocking client reuses its connections, as the async one did. Many requests in a row are much
+  faster, in particular with TLS. Create one client and share it, or its clones.
+- The blocking client supports SOCKS proxies. It was documented, but only HTTP ones worked.
 - `WaterfallResponse::has_more`, the addresses with a truncated history. Code that builds a
   `WaterfallResponse` must set it.
 - `waterfalls_address_page`, for the pages of the history of an address.
@@ -29,6 +32,13 @@ The tags up to `v0.9.0` are releases of `esplora-client`, which this crate is a 
 
 ### Changed
 
+- The blocking client uses `ureq` instead of `minreq`, which can't reuse connections.
+  - `BlockingClient::get_request` returns a `ureq::RequestBuilder`, to send with `call`.
+  - `Error::Minreq` is replaced by `Error::Ureq`, and by `Error::Json` for invalid JSON.
+  - `blocking-https` and `blocking-https-rustls` use `aws-lc`, which needs a C compiler to build.
+  - The default port of an HTTP proxy is 80.
+  - The environment variable `MINREQ_TIMEOUT` has no effect, and `NO_PROXY` is respected.
+  - `BlockingClient::broadcast` doesn't follow redirects, it returns them as an `Error::HttpResponse`.
 - The minimum Rust version is 1.88.0. The declared one was 1.63.0, but it wasn't checked.
 - `Error` is `#[non_exhaustive]`.
 
@@ -38,5 +48,6 @@ The tags up to `v0.9.0` are releases of `esplora-client`, which this crate is a 
   only with `AsyncClient::from_client`: enable the features of `reqwest` you need in your crate instead.
 - The types coming from Esplora that no method returned: `PrevOut`, `Vin`, `Vout`, `MerkleProof`,
   `OutputStatus`, `BlockStatus`, `Tx`, `BlockTime`, `BlockSummary`, `AddressStats` and `AddressTxsSummary`.
+- `Error::StatusCode`, for a failure that can't happen anymore.
 - `Error::HeaderHeightNotFound`, `Error::HeaderHashNotFound` and `Error::InvalidResponse`, which were
   never returned.

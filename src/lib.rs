@@ -7,7 +7,6 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::num::TryFromIntError;
 
 #[cfg(feature = "async")]
 pub use r#async::Sleeper;
@@ -47,11 +46,10 @@ pub struct Builder {
     /// The string should be formatted as:
     /// `<protocol>://<user>:<password>@host:<port>`.
     ///
-    /// Note that the format of this value and the supported protocols change
-    /// slightly between the blocking version of the client (using `minreq`)
-    /// and the async version (using `reqwest`). For more details check with
-    /// the documentation of the two crates. Both of them are compiled with
-    /// the `socks` feature enabled.
+    /// Both clients support HTTP and SOCKS proxies. With `socks5h`, unlike `socks5`, the proxy
+    /// resolves the name of the server: it's needed for onion services. For the details see the
+    /// documentation of `ureq`, for the blocking client, and of `reqwest`, for the async one. The
+    /// latter supports SOCKS proxies only if one of the `async-https` features is enabled.
     ///
     /// The proxy is ignored when targeting `wasm32`.
     pub proxy: Option<String>,
@@ -107,6 +105,9 @@ impl Builder {
     }
 
     /// Build an asynchronous client from builder
+    ///
+    /// It waits between the retries with the timer of `tokio`, which panics where there isn't one,
+    /// as in a browser: use [`Builder::build_async_with_sleeper`] there.
     #[cfg(all(feature = "async", feature = "tokio"))]
     pub fn build_async(self) -> Result<AsyncClient, Error> {
         AsyncClient::from_builder(self)
@@ -124,9 +125,12 @@ impl Builder {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
-    /// Error during `minreq` HTTP request
+    /// Error during `ureq` HTTP request
     #[cfg(feature = "blocking")]
-    Minreq(::minreq::Error),
+    Ureq(::ureq::Error),
+    /// Invalid JSON returned to the blocking client
+    #[cfg(feature = "blocking")]
+    Json(serde_json::Error),
     /// Error during reqwest HTTP request
     #[cfg(feature = "async")]
     Reqwest(::reqwest::Error),
@@ -134,8 +138,6 @@ pub enum Error {
     HttpResponse { status: u16, message: String },
     /// Invalid number returned
     Parsing(std::num::ParseIntError),
-    /// Invalid status code, unable to convert to `u16`
-    StatusCode(TryFromIntError),
     /// Invalid Bitcoin data returned
     BitcoinEncoding(bitcoin::consensus::encode::Error),
     /// Invalid hex data returned (attempting to create an array)
@@ -154,14 +156,15 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             #[cfg(feature = "blocking")]
-            Error::Minreq(e) => write!(f, "HTTP request failed: {e}"),
+            Error::Ureq(e) => write!(f, "HTTP request failed: {e}"),
+            #[cfg(feature = "blocking")]
+            Error::Json(e) => write!(f, "invalid JSON: {e}"),
             #[cfg(feature = "async")]
             Error::Reqwest(e) => write!(f, "HTTP request failed: {e}"),
             Error::HttpResponse { status, message } => {
                 write!(f, "the server answered with status {status}: {message}")
             }
             Error::Parsing(e) => write!(f, "invalid number: {e}"),
-            Error::StatusCode(e) => write!(f, "invalid HTTP status code: {e}"),
             Error::BitcoinEncoding(e) => write!(f, "invalid Bitcoin data: {e}"),
             Error::HexToArray(e) => write!(f, "invalid hex data: {e}"),
             Error::HexToBytes(e) => write!(f, "invalid hex data: {e}"),
@@ -190,11 +193,12 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             #[cfg(feature = "blocking")]
-            Error::Minreq(e) => Some(e),
+            Error::Ureq(e) => Some(e),
+            #[cfg(feature = "blocking")]
+            Error::Json(e) => Some(e),
             #[cfg(feature = "async")]
             Error::Reqwest(e) => Some(e),
             Error::Parsing(e) => Some(e),
-            Error::StatusCode(e) => Some(e),
             Error::BitcoinEncoding(e) => Some(e),
             Error::HexToArray(e) => Some(e),
             Error::HexToBytes(e) => Some(e),
@@ -206,7 +210,9 @@ impl std::error::Error for Error {
     }
 }
 #[cfg(feature = "blocking")]
-impl_error!(::minreq::Error, Minreq, Error);
+impl_error!(::ureq::Error, Ureq, Error);
+#[cfg(feature = "blocking")]
+impl_error!(serde_json::Error, Json, Error);
 #[cfg(feature = "async")]
 impl_error!(::reqwest::Error, Reqwest, Error);
 impl_error!(std::num::ParseIntError, Parsing, Error);

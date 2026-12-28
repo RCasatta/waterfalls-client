@@ -213,6 +213,9 @@ impl<S: Sleeper> AsyncClient<S> {
             });
         }
 
+        // the transaction is accepted, whatever happens to the body: it's read to use the
+        // connection again
+        let _ = response.bytes().await;
         Ok(())
     }
 
@@ -387,6 +390,8 @@ impl<S: Sleeper> AsyncClient<S> {
         loop {
             match self.client.get(url).query(query_params).send().await? {
                 resp if attempts < self.max_retries && is_status_retryable(resp.status()) => {
+                    // read the body, otherwise the connection can't be used again
+                    let _ = resp.bytes().await;
                     S::sleep(delay).await;
                     attempts += 1;
                     delay *= 2;

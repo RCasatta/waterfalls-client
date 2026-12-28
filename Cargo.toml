@@ -23,9 +23,10 @@ bitcoin = { version = "0.32", features = [
     "std",
 ], default-features = false }
 log = "^0.4"
-minreq = { version = "2.11.0", features = [
-    "json-using-serde",
-], optional = true }
+ureq = { version = "3.6", features = [
+    "socks-proxy",
+], default-features = false, optional = true }
+serde_json = { version = "1.0", optional = true }
 urlencoding = { version = "2.1", optional = true }
 reqwest = { version = "0.12", features = [
     "json",
@@ -44,11 +45,11 @@ lazy_static = "1.4.0"
 
 [features]
 default = ["blocking", "async", "async-https", "tokio"]
-blocking = ["minreq", "minreq/proxy", "urlencoding"]
-blocking-https = ["blocking", "minreq/https"]
-blocking-https-rustls = ["blocking", "minreq/https-rustls"]
-blocking-https-native = ["blocking", "minreq/https-native"]
-blocking-https-bundled = ["blocking", "minreq/https-bundled"]
+blocking = ["ureq", "serde_json", "urlencoding"]
+blocking-https = ["blocking-https-rustls"]
+blocking-https-rustls = ["blocking", "ureq/rustls"]
+blocking-https-native = ["blocking", "ureq/native-tls-no-default"]
+blocking-https-bundled = ["blocking-https-native", "ureq/vendored"]
 
 tokio = ["dep:tokio"]
 async = ["reqwest", "reqwest/socks", "tokio?/time", "tokio"]

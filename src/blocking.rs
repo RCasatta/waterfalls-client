@@ -9,17 +9,19 @@
 // You may not use this file except in accordance with one or both of these
 // licenses.
 
-//! Waterfalls by way of `minreq` HTTP client.
+//! Waterfalls by way of `ureq` HTTP client.
 
 use std::collections::HashMap;
-use std::convert::TryFrom;
 use std::str::FromStr;
 use std::thread;
+use std::time::Duration;
 
 #[allow(unused_imports)]
 use log::{debug, error, info, trace};
 
-use minreq::{Proxy, Request, Response};
+use ureq::config::RedirectAuthHeaders;
+use ureq::typestate::WithoutBody;
+use ureq::{Agent, Proxy, RequestBuilder};
 
 use bitcoin::consensus::{deserialize, serialize, Decodable};
 use bitcoin::hex::{DisplayHex, FromHex};
@@ -28,6 +30,17 @@ use bitcoin::{block::Header as BlockHeader, BlockHash, Transaction, Txid};
 
 use crate::{Builder, Error, WaterfallResponse, BASE_BACKOFF_MILLIS, RETRYABLE_ERROR_CODES};
 
+/// How many connections are kept open for the next requests.
+const MAX_IDLE_CONNECTIONS: usize = 10;
+
+/// How long an unused connection is kept. It's less than the 10 seconds after which the server
+/// closes it, not to send a request on a connection that is being closed.
+const MAX_IDLE_AGE: Duration = Duration::from_secs(5);
+
+/// A blocking client.
+///
+/// It keeps the connections to the server open and uses them again, also from many threads: create
+/// one client and share it. Its clones use the same connections.
 #[derive(Debug, Clone)]
 pub struct BlockingClient {
     /// The URL of the Waterfalls server.
@@ -40,17 +53,21 @@ pub struct BlockingClient {
     pub headers: HashMap<String, String>,
     /// Number of times to retry a request
     pub max_retries: usize,
+    /// The HTTP client, with the open connections.
+    agent: Agent,
 }
 
 impl BlockingClient {
     /// Build a blocking client from a [`Builder`]
     pub fn from_builder(builder: Builder) -> Self {
+        let agent = agent(&builder);
         Self {
             url: builder.base_url,
             proxy: builder.proxy,
             timeout: builder.timeout,
             headers: builder.headers,
             max_retries: builder.max_retries,
+            agent,
         }
     }
 
@@ -59,24 +76,27 @@ impl BlockingClient {
         &self.url
     }
 
-    /// Perform a raw HTTP GET request with the given URI `path`.
-    pub fn get_request(&self, path: &str) -> Result<Request, Error> {
-        self.configure(minreq::get(format!("{}{}", self.url, path)))
+    /// Prepare a raw HTTP GET request with the given URI `path`.
+    pub fn get_request(&self, path: &str) -> Result<RequestBuilder<WithoutBody>, Error> {
+        self.configure(self.agent.get(format!("{}{}", self.url, path)))
     }
 
     /// Apply the proxy, the timeout and the headers of this client to `request`.
-    fn configure(&self, mut request: Request) -> Result<Request, Error> {
+    fn configure<B>(&self, mut request: RequestBuilder<B>) -> Result<RequestBuilder<B>, Error> {
         if let Some(proxy) = &self.proxy {
-            let proxy = Proxy::new(proxy.as_str())?;
-            request = request.with_proxy(proxy);
+            let proxy = Proxy::new(proxy)?;
+            request = request.config().proxy(Some(proxy)).build();
         }
 
-        if let Some(timeout) = &self.timeout {
-            request = request.with_timeout(*timeout);
+        // Only if it was changed after building the client: `ureq` prepares the TLS configuration
+        // again, for each connection, when a request has its own settings
+        let timeout = self.timeout.map(Duration::from_secs);
+        if self.agent.config().timeouts().global != timeout {
+            request = request.config().timeout_global(timeout).build();
         }
 
         for (key, value) in &self.headers {
-            request = request.with_header(key, value);
+            request = request.header(key, value);
         }
 
         Ok(request)
@@ -84,31 +104,15 @@ impl BlockingClient {
 
     fn get_opt_response<T: Decodable>(&self, path: &str) -> Result<Option<T>, Error> {
         match self.get_with_retry(path) {
-            Ok(resp) if is_status_not_found(resp.status_code) => Ok(None),
-            Ok(resp) if !is_status_ok(resp.status_code) => {
-                let status = u16::try_from(resp.status_code).map_err(Error::StatusCode)?;
-                let message = resp.as_str().unwrap_or_default().to_string();
-                Err(Error::HttpResponse { status, message })
-            }
-            Ok(resp) => Ok(Some(deserialize::<T>(resp.as_bytes())?)),
+            Ok(body) => Ok(Some(deserialize::<T>(&body)?)),
+            Err(Error::HttpResponse { status: 404, .. }) => Ok(None),
             Err(e) => Err(e),
         }
     }
 
     fn get_response_hex<T: Decodable>(&self, path: &str) -> Result<T, Error> {
-        match self.get_with_retry(path) {
-            Ok(resp) if !is_status_ok(resp.status_code) => {
-                let status = u16::try_from(resp.status_code).map_err(Error::StatusCode)?;
-                let message = resp.as_str().unwrap_or_default().to_string();
-                Err(Error::HttpResponse { status, message })
-            }
-            Ok(resp) => {
-                let hex_str = resp.as_str().map_err(Error::Minreq)?;
-                let hex_vec = Vec::from_hex(hex_str)?;
-                deserialize::<T>(&hex_vec).map_err(Error::BitcoinEncoding)
-            }
-            Err(e) => Err(e),
-        }
+        let hex_str = self.get_response_str(path)?;
+        Ok(deserialize::<T>(&Vec::from_hex(&hex_str)?)?)
     }
 
     fn get_response_json_with_query<T: serde::de::DeserializeOwned>(
@@ -117,40 +121,21 @@ impl BlockingClient {
         query_params: &[(&str, &str)],
     ) -> Result<T, Error> {
         let mut path_and_query = path.to_string();
-        if !query_params.is_empty() {
-            path_and_query.push('?');
-            for (i, (key, value)) in query_params.iter().enumerate() {
-                if i > 0 {
-                    path_and_query.push('&');
-                }
-                // URL encode the key and value to handle special characters
-                let encoded_key = urlencoding::encode(key);
-                let encoded_value = urlencoding::encode(value);
-                path_and_query.push_str(&format!("{encoded_key}={encoded_value}"));
-            }
+        for (i, (key, value)) in query_params.iter().enumerate() {
+            path_and_query.push(if i == 0 { '?' } else { '&' });
+            // URL encode the key and value to handle special characters
+            let encoded_key = urlencoding::encode(key);
+            let encoded_value = urlencoding::encode(value);
+            path_and_query.push_str(&format!("{encoded_key}={encoded_value}"));
         }
 
-        match self.get_with_retry(&path_and_query) {
-            Ok(resp) if !is_status_ok(resp.status_code) => {
-                let status = u16::try_from(resp.status_code).map_err(Error::StatusCode)?;
-                let message = resp.as_str().unwrap_or_default().to_string();
-                Err(Error::HttpResponse { status, message })
-            }
-            Ok(resp) => Ok(resp.json::<T>()?),
-            Err(e) => Err(e),
-        }
+        Ok(serde_json::from_slice(
+            &self.get_with_retry(&path_and_query)?,
+        )?)
     }
 
     fn get_response_str(&self, path: &str) -> Result<String, Error> {
-        match self.get_with_retry(path) {
-            Ok(resp) if !is_status_ok(resp.status_code) => {
-                let status = u16::try_from(resp.status_code).map_err(Error::StatusCode)?;
-                let message = resp.as_str().unwrap_or_default().to_string();
-                Err(Error::HttpResponse { status, message })
-            }
-            Ok(resp) => Ok(resp.as_str()?.to_string()),
-            Err(e) => Err(e),
-        }
+        Ok(String::from_utf8_lossy(&self.get_with_retry(path)?).into_owned())
     }
 
     /// Get a [`Transaction`] option given its [`Txid`]
@@ -259,22 +244,11 @@ impl BlockingClient {
 
     /// Broadcast a [`Transaction`] to Waterfalls
     pub fn broadcast(&self, transaction: &Transaction) -> Result<(), Error> {
-        let request = minreq::post(format!("{}/tx", self.url)).with_body(
-            serialize(transaction)
-                .to_lower_hex_string()
-                .as_bytes()
-                .to_vec(),
-        );
-
-        match self.configure(request)?.send() {
-            Ok(resp) if !is_status_ok(resp.status_code) => {
-                let status = u16::try_from(resp.status_code).map_err(Error::StatusCode)?;
-                let message = resp.as_str().unwrap_or_default().to_string();
-                Err(Error::HttpResponse { status, message })
-            }
-            Ok(_resp) => Ok(()),
-            Err(e) => Err(Error::Minreq(e)),
-        }
+        let request = self.configure(self.agent.post(format!("{}/tx", self.url)))?;
+        // A redirect would turn the POST into a GET, whose success says nothing on the transaction
+        let request = request.config().max_redirects(0).build();
+        let response = request.send(serialize(transaction).to_lower_hex_string())?;
+        read_body(response).map(|_| ())
     }
 
     /// Get the [`BlockHash`] of the current blockchain tip.
@@ -308,32 +282,79 @@ impl BlockingClient {
 
     /// Sends a GET request to the given `path`, retrying failed attempts
     /// for retryable error codes until max retries hit.
-    fn get_with_retry(&self, path: &str) -> Result<Response, Error> {
+    fn get_with_retry(&self, path: &str) -> Result<Vec<u8>, Error> {
         let mut delay = BASE_BACKOFF_MILLIS;
         let mut attempts = 0;
 
         loop {
-            match self.get_request(path)?.send()? {
-                resp if attempts < self.max_retries && is_status_retryable(resp.status_code) => {
+            match read_body(self.get_request(path)?.call()?) {
+                Err(Error::HttpResponse { status, .. })
+                    if attempts < self.max_retries && RETRYABLE_ERROR_CODES.contains(&status) =>
+                {
                     thread::sleep(delay);
                     attempts += 1;
                     delay *= 2;
                 }
-                resp => return Ok(resp),
+                result => return result,
             }
         }
     }
 }
 
-fn is_status_ok(status: i32) -> bool {
-    status == 200
+/// The body of `response`, or an error if its status isn't 200.
+///
+/// The body is read in both cases, otherwise the connection can't be used again.
+fn read_body(mut response: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>, Error> {
+    let status = response.status().as_u16();
+    // `with_config` for no limit on the size, which is 10 MB without it
+    let body = response.body_mut().with_config().read_to_vec()?;
+    if status == 200 {
+        Ok(body)
+    } else {
+        let message = String::from_utf8_lossy(&body).into_owned();
+        Err(Error::HttpResponse { status, message })
+    }
 }
 
-fn is_status_not_found(status: i32) -> bool {
-    status == 404
+/// The proxy set in the environment for the scheme of `url`.
+///
+/// The default of `ureq` doesn't look at the scheme: it would use `HTTPS_PROXY` for `http` too.
+fn env_proxy(url: &str) -> Option<Proxy> {
+    // It's the only way to have `NO_PROXY` evaluated
+    if Proxy::try_from_env()?.is_no_proxy(&url.parse().ok()?) {
+        return None;
+    }
+    // `HTTP_PROXY` is missing on purpose, a CGI script gets it from the header `Proxy` of a request
+    let names: &[&str] = if url.starts_with("https:") {
+        &["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"]
+    } else {
+        &["http_proxy", "all_proxy", "ALL_PROXY"]
+    };
+    let value = names.iter().find_map(|name| std::env::var(name).ok())?;
+    Proxy::new(&value).ok()
 }
 
-fn is_status_retryable(status: i32) -> bool {
-    let status = status as u16;
-    RETRYABLE_ERROR_CODES.contains(&status)
+fn agent(builder: &Builder) -> Agent {
+    let config = Agent::config_builder()
+        .proxy(env_proxy(&builder.base_url))
+        .timeout_global(builder.timeout.map(Duration::from_secs))
+        .http_status_as_error(false)
+        .redirect_auth_headers(RedirectAuthHeaders::SameHost)
+        .max_idle_connections(MAX_IDLE_CONNECTIONS)
+        .max_idle_connections_per_host(MAX_IDLE_CONNECTIONS)
+        .max_idle_age(MAX_IDLE_AGE);
+
+    // `ureq` uses `rustls` unless told otherwise, even if only the other one is enabled
+    #[cfg(all(
+        feature = "blocking-https-native",
+        not(feature = "blocking-https-rustls")
+    ))]
+    let config = config.tls_config(
+        ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::NativeTls)
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build(),
+    );
+
+    config.build().new_agent()
 }

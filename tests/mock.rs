@@ -3,7 +3,7 @@
 #![cfg(any(feature = "blocking", feature = "async"))]
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{channel, Receiver};
 
 use waterfalls_client::{Builder, Error};
@@ -31,20 +31,9 @@ fn serve(responses: &[(u16, &str)]) -> (Builder, Receiver<Request>) {
         for (status, body) in responses {
             let (mut stream, _) = listener.accept().unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut lines = reader.by_ref().lines().map(|l| l.unwrap());
-            let first = lines.next().unwrap();
-            let target = first.rsplit_once(' ').unwrap().0.to_string();
-            let headers: Vec<_> = lines
-                .take_while(|l| !l.is_empty())
-                .map(|l| l.to_lowercase())
-                .collect();
-            let length = headers
-                .iter()
-                .find_map(|h| h.strip_prefix("content-length: "))
-                .map_or(0, |l| l.parse().unwrap());
-            reader.read_exact(&mut vec![0; length]).unwrap();
+            let request = read_request(&mut reader);
             // the test may not look at the requests
-            let _ = sender.send(Request { target, headers });
+            let _ = sender.send(request);
             write!(
                 stream,
                 "HTTP/1.1 {status} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -54,6 +43,23 @@ fn serve(responses: &[(u16, &str)]) -> (Builder, Receiver<Request>) {
         }
     });
     (Builder::new(&url), receiver)
+}
+
+/// Read a request with its body.
+fn read_request(reader: &mut BufReader<TcpStream>) -> Request {
+    let mut lines = reader.by_ref().lines().map(|l| l.unwrap());
+    let first = lines.next().unwrap();
+    let target = first.rsplit_once(' ').unwrap().0.to_string();
+    let headers: Vec<_> = lines
+        .take_while(|l| !l.is_empty())
+        .map(|l| l.to_lowercase())
+        .collect();
+    let length = headers
+        .iter()
+        .find_map(|h| h.strip_prefix("content-length: "))
+        .map_or(0, |l| l.parse().unwrap());
+    reader.read_exact(&mut vec![0; length]).unwrap();
+    Request { target, headers }
 }
 
 /// A response of the waterfalls endpoint without transactions.
@@ -210,4 +216,245 @@ async fn fee_estimates_async() {
     let fees = client.get_fee_estimates().await.unwrap();
     assert_eq!(fees, [(1, 10.5), (1008, 1.0)].into());
     assert_eq!(requests.recv().unwrap().target, "GET /fee-estimates");
+}
+
+/// Like [`serve`], but all the responses are given on the first connection.
+///
+/// Another connection isn't accepted: a request using it times out.
+fn serve_on_one_connection(responses: &'static [(u16, &str)]) -> Builder {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        answer(&mut stream, responses);
+        // keep listening, for the other connections to time out
+        std::thread::park();
+        drop(listener);
+    });
+    Builder::new(&url).timeout(5)
+}
+
+/// Give `responses` to the requests on `stream`, leaving it open.
+fn answer(stream: &mut TcpStream, responses: &[(u16, &str)]) {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    for (status, body) in responses {
+        read_request(&mut reader);
+        let head = format!(
+            "HTTP/1.1 {status} x\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        // the body arrives later, a client not waiting for it can't reuse the connection
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        stream.write_all(body.as_bytes()).unwrap();
+    }
+}
+
+/// A retry, an error and a POST among them.
+const ON_ONE_CONNECTION: &[(u16, &str)] = &[
+    (503, "BlockchainChanged"),
+    (200, EMPTY_HISTORY),
+    (404, "CannotFindTx"),
+    (200, "txid"),
+    (400, "InvalidTx"),
+    (200, "address"),
+];
+
+#[cfg(feature = "blocking")]
+#[test]
+fn connection_is_reused_blocking() {
+    let client = serve_on_one_connection(ON_ONE_CONNECTION).build_blocking();
+    client.waterfalls("descriptor").unwrap();
+    assert!(client.get_tx(&tx().compute_txid()).unwrap().is_none());
+    client.broadcast(&tx()).unwrap();
+    client.broadcast(&tx()).unwrap_err();
+    assert_eq!(client.clone().server_address().unwrap(), "address");
+}
+
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn connection_is_reused_async() {
+    let client = serve_on_one_connection(ON_ONE_CONNECTION)
+        .build_async()
+        .unwrap();
+    client.waterfalls("descriptor").await.unwrap();
+    assert!(client.get_tx(&tx().compute_txid()).await.unwrap().is_none());
+    client.broadcast(&tx()).await.unwrap();
+    client.broadcast(&tx()).await.unwrap_err();
+    assert_eq!(client.clone().server_address().await.unwrap(), "address");
+}
+
+/// The server closes a connection after its response, without saying it.
+#[cfg(feature = "blocking")]
+#[test]
+fn closed_connection_is_not_reused_blocking() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (sender, closed) = channel();
+    std::thread::spawn(move || {
+        for _ in 0..2 {
+            answer(&mut listener.accept().unwrap().0, &[(200, "address")]);
+            sender.send(()).unwrap();
+        }
+    });
+    let client = Builder::new(&url).timeout(5).build_blocking();
+    for _ in 0..2 {
+        assert_eq!(client.server_address().unwrap(), "address");
+        closed.recv().unwrap();
+    }
+}
+
+/// More than the 10 MB that `ureq` reads by default.
+#[cfg(feature = "blocking")]
+#[test]
+fn big_response_blocking() {
+    let body = "a".repeat(11 << 20);
+    let (builder, _requests) = serve(&[(200, &body)]);
+    let text = builder.build_blocking().server_address().unwrap();
+    assert_eq!(text.len(), body.len());
+}
+
+/// Start a SOCKS5 proxy for one connection, that answers itself as the server.
+///
+/// Returns its address, and the name of the server it's asked for.
+#[cfg(any(
+    feature = "blocking",
+    feature = "async-https",
+    feature = "async-https-native",
+    feature = "async-https-rustls"
+))]
+fn serve_socks() -> (String, Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let (sender, receiver) = channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let read = |n: usize| {
+            let mut bytes = vec![0; n];
+            (&stream).read_exact(&mut bytes).unwrap();
+            bytes
+        };
+        // version and authentication methods
+        let methods = read(2)[1];
+        read(methods.into());
+        (&stream).write_all(&[5, 0]).unwrap();
+        // version, connect, reserved, 3 for a name, length of the name
+        let head = read(5);
+        assert_eq!(head[..4], [5, 1, 0, 3]);
+        let name = read(head[4].into());
+        read(2); // port
+        sender.send(String::from_utf8(name).unwrap()).unwrap();
+        (&stream)
+            .write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+            .unwrap();
+        answer(&mut stream, &[(200, "address")]);
+    });
+    (format!("socks5h://{address}"), receiver)
+}
+
+#[cfg(feature = "blocking")]
+#[test]
+fn socks_proxy_resolves_the_name_blocking() {
+    let (proxy, name) = serve_socks();
+    let builder = Builder::new("http://example.onion").proxy(&proxy);
+    let client = builder.timeout(5).build_blocking();
+    assert_eq!(client.server_address().unwrap(), "address");
+    assert_eq!(name.recv().unwrap(), "example.onion");
+}
+
+// `reqwest` without TLS refuses the scheme of the proxy
+#[cfg(any(
+    feature = "async-https",
+    feature = "async-https-native",
+    feature = "async-https-rustls"
+))]
+#[tokio::test]
+async fn socks_proxy_resolves_the_name_async() {
+    let (proxy, name) = serve_socks();
+    let builder = Builder::new("http://example.onion").proxy(&proxy);
+    let client = builder.timeout(5).build_async().unwrap();
+    assert_eq!(client.server_address().await.unwrap(), "address");
+    assert_eq!(name.recv().unwrap(), "example.onion");
+}
+
+/// Following it with a GET would give a success, without a broadcast.
+#[cfg(feature = "blocking")]
+#[test]
+fn broadcast_does_not_follow_redirects_blocking() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for head in ["302 x\r\nLocation: /login", "200 x"] {
+            let (mut stream, _) = listener.accept().unwrap();
+            read_request(&mut BufReader::new(stream.try_clone().unwrap()));
+            let response =
+                format!("HTTP/1.1 {head}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            stream.write_all(response.as_bytes()).unwrap();
+        }
+    });
+    let client = Builder::new(&url).timeout(5).build_blocking();
+    match client.broadcast(&tx()) {
+        Err(Error::HttpResponse { status, .. }) => assert_eq!(status, 302),
+        result => panic!("unexpected {result:?}"),
+    }
+}
+
+/// The fields are public: changing them after building the client has an effect.
+#[cfg(feature = "blocking")]
+#[test]
+fn timeout_can_be_changed_blocking() {
+    // it accepts connections, without answering
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let mut client = Builder::new(&url).timeout(60).build_blocking();
+    client.timeout = Some(1);
+    let start = std::time::Instant::now();
+    client.server_address().unwrap_err();
+    assert!(start.elapsed().as_secs() < 30);
+}
+
+/// Run by [`env_proxy_depends_on_the_scheme_blocking`], in a process with its own environment.
+#[cfg(feature = "blocking")]
+#[test]
+fn env_proxy_child() {
+    let Ok(url) = std::env::var("TEST_URL") else {
+        return; // not run by that test
+    };
+    let client = Builder::new(&url).timeout(5).build_blocking();
+    assert_eq!(client.server_address().unwrap(), "address");
+}
+
+#[cfg(feature = "blocking")]
+#[test]
+fn env_proxy_depends_on_the_scheme_blocking() {
+    // nothing listens there
+    let dead = "http://127.0.0.1:1";
+    let get = |url: &str, vars: &[(&str, &str)]| {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        for name in ["http_proxy", "https_proxy", "all_proxy", "no_proxy"] {
+            command.env_remove(name).env_remove(name.to_uppercase());
+        }
+        command
+            .args(["--exact", "env_proxy_child"])
+            .env("TEST_URL", url)
+            .envs(vars.iter().copied());
+        command.output().unwrap().status.success()
+    };
+    let server = || {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            answer(&mut listener.accept().unwrap().0, &[(200, "address")]);
+        });
+        url
+    };
+    assert!(get(&server(), &[("HTTPS_PROXY", dead)]));
+    assert!(!get(&server(), &[("http_proxy", dead)]));
+    assert!(!get(&server(), &[("ALL_PROXY", dead)]));
+    assert!(get(
+        &server(),
+        &[("http_proxy", dead), ("NO_PROXY", "127.0.0.1")]
+    ));
+    // the proxy is the one answering
+    assert!(get("http://server.invalid", &[("http_proxy", &server())]));
 }

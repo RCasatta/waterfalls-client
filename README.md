@@ -76,6 +76,11 @@ fn history(client: &BlockingClient, address: &Address) -> Result<Option<Vec<TxSe
 }
 ```
 
+### Connections
+
+Both clients keep the connections open and use them again, which makes many requests in a row much faster:
+create one client and share it. Clones use the same connections.
+
 ### Retries
 
 GET requests are sent again when the server answers 429, 500 or 503, up to `Builder::max_retries` times.
@@ -86,15 +91,17 @@ Broadcasting is never retried, since the outcome of the first attempt may be unk
 The default ones are `blocking`, `async`, `async-https` and `tokio`. Note that the blocking client has no TLS
 by default.
 
-- `blocking`: the blocking client, with [minreq](https://docs.rs/minreq) and support for proxies
-  - `blocking-https`: with TLS, using the default backend of `minreq`
-  - `blocking-https-rustls`: with TLS, using `rustls`
-  - `blocking-https-native`: with TLS, using the library of the platform
-  - `blocking-https-bundled`: with TLS, using a bundled OpenSSL
-- `async`: the async client, with [reqwest](https://docs.rs/reqwest) and support for proxies
+- `blocking`: the blocking client, with [ureq](https://docs.rs/ureq) and support for proxies
+  - `blocking-https`: with TLS, using the default backend, which is `rustls`
+  - `blocking-https-rustls`: with TLS, using `rustls` and the root certificates of Mozilla
+  - `blocking-https-native`: with TLS, using the library and the root certificates of the platform, if
+    `rustls` isn't enabled too
+  - `blocking-https-bundled`: like `blocking-https-native`, with a bundled OpenSSL where it's used
+- `async`: the async client, with [reqwest](https://docs.rs/reqwest) and support for proxies. SOCKS ones
+  work only if TLS is enabled too, for a limit of `reqwest`
   - `async-https`: with TLS, using the default backend of `reqwest`
   - `async-https-native`: with TLS, using the library of the platform
-  - `async-https-rustls`: with TLS, using `rustls`
+  - `async-https-rustls`: with TLS, using `rustls`, if `async-https-native` isn't enabled too
 
 The minimum Rust version is 1.88.0.
 
