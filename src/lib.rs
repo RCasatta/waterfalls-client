@@ -315,12 +315,26 @@ mod tests {
         let vin = V::Vin(3);
 
         assert_eq!(undefined.raw(), 0);
-        assert_eq!(vout.raw(), 5);
+        assert_eq!(vout.raw(), 6); // 5+1, since 0 is `Undefined`
         assert_eq!(vin.raw(), -4); // -(3+1)
 
         assert_eq!(V::from_raw(0), V::Undefined);
-        assert_eq!(V::from_raw(5), V::Vout(5));
+        assert_eq!(V::from_raw(6), V::Vout(5));
         assert_eq!(V::from_raw(-4), V::Vin(3));
+    }
+
+    /// The encoding must be the one of the server.
+    #[test]
+    fn test_v_matches_server() {
+        use crate::api::V;
+
+        for raw in [i32::MIN + 1, -2, -1, 0, 1, 2, i32::MAX] {
+            let client = V::from_raw(raw);
+            let server = waterfalls::V::from_raw(raw);
+            assert_eq!(format!("{client:?}"), format!("{server:?}"));
+            assert_eq!(client.raw(), raw);
+            assert_eq!(server.raw(), raw);
+        }
     }
 
     #[test]

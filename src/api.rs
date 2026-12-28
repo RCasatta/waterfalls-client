@@ -46,6 +46,10 @@ pub struct TxSeen {
 }
 
 /// Enum representing whether a transaction was seen in a vout or vin
+///
+/// The indexes are the ones in the transaction, starting from 0. In the responses of the server
+/// this is a number: 0 is `Undefined`, `n > 0` is the output `n - 1`, `n < 0` is the input `-n -
+/// 1`.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum V {
     #[default]
@@ -59,19 +63,22 @@ impl V {
         matches!(self, V::Undefined)
     }
 
+    /// The number used by the server for this value
     pub fn raw(&self) -> i32 {
         match self {
             V::Undefined => 0,
-            V::Vout(n) => *n as i32,
+            V::Vout(n) => (*n + 1) as i32,
             V::Vin(n) => -(*n as i32) - 1,
         }
     }
 
+    /// Convert from the number used by the server
     pub fn from_raw(raw: i32) -> Self {
         match raw {
             0 => V::Undefined,
-            x if x > 0 => V::Vout(x as u32),
-            x => V::Vin((-x - 1) as u32),
+            x if x > 0 => V::Vout((x - 1) as u32),
+            // `-x - 1`, which would overflow with `i32::MIN`
+            x => V::Vin(!x as u32),
         }
     }
 }
