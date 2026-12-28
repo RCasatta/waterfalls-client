@@ -289,6 +289,13 @@ impl BlockingClient {
             .map(|s| BlockHash::from_str(s.as_str()).map_err(Error::HexToArray))?
     }
 
+    /// Get the fee estimates of the node, in sat/vB, by confirmation target in blocks
+    ///
+    /// The targets the node has no estimate for are missing.
+    pub fn get_fee_estimates(&self) -> Result<HashMap<u16, f64>, Error> {
+        self.get_response_json_with_query("/fee-estimates", &[])
+    }
+
     /// Get transaction history for the specified address in Esplora-compatible format
     pub fn get_address_txs(&self, address: &Address) -> Result<String, Error> {
         let path = format!("/address/{address}/txs");

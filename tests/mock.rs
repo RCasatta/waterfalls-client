@@ -192,3 +192,22 @@ async fn broadcast_is_not_retried_async() {
     assert!(requests.recv().is_ok());
     assert!(requests.try_recv().is_err());
 }
+
+#[cfg(feature = "blocking")]
+#[test]
+fn fee_estimates_blocking() {
+    let (builder, requests) = serve(&[(200, r#"{"1":10.5,"1008":1}"#)]);
+    let fees = builder.build_blocking().get_fee_estimates().unwrap();
+    assert_eq!(fees, [(1, 10.5), (1008, 1.0)].into());
+    assert_eq!(requests.recv().unwrap().target, "GET /fee-estimates");
+}
+
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn fee_estimates_async() {
+    let (builder, requests) = serve(&[(200, r#"{"1":10.5,"1008":1}"#)]);
+    let client = builder.build_async().unwrap();
+    let fees = client.get_fee_estimates().await.unwrap();
+    assert_eq!(fees, [(1, 10.5), (1008, 1.0)].into());
+    assert_eq!(requests.recv().unwrap().target, "GET /fee-estimates");
+}

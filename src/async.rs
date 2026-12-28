@@ -11,6 +11,7 @@
 
 //! Waterfalls by way of `reqwest` HTTP client.
 
+use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::str::FromStr;
 
@@ -343,6 +344,14 @@ impl<S: Sleeper> AsyncClient<S> {
         self.get_response_text(&format!("/block-height/{block_height}"))
             .await
             .map(|block_hash| BlockHash::from_str(&block_hash).map_err(Error::HexToArray))?
+    }
+
+    /// Get the fee estimates of the node, in sat/vB, by confirmation target in blocks
+    ///
+    /// The targets the node has no estimate for are missing.
+    pub async fn get_fee_estimates(&self) -> Result<HashMap<u16, f64>, Error> {
+        self.get_response_json_with_query("/fee-estimates", &[])
+            .await
     }
 
     /// Get transaction history for the specified address in Esplora-compatible format

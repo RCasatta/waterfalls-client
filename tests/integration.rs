@@ -511,6 +511,9 @@ fn test_server_info_endpoints_blocking() {
     let time_blocking = blocking_client.time_since_last_block().unwrap();
     assert!(!time_blocking.is_empty());
 
+    // The regtest node may have no estimates, the request must work anyway
+    blocking_client.get_fee_estimates().unwrap();
+
     rt.block_on(test_env.shutdown());
 }
 
@@ -534,6 +537,9 @@ async fn test_server_info_endpoints_async() {
     // Test time_since_last_block endpoint
     let time_async = async_client.time_since_last_block().await.unwrap();
     assert!(!time_async.is_empty());
+
+    // The regtest node may have no estimates, the request must work anyway
+    async_client.get_fee_estimates().await.unwrap();
 
     test_env.shutdown().await;
 }
