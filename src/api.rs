@@ -18,6 +18,17 @@ pub struct WaterfallResponse {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tip_meta: Option<BlockMeta>,
+
+    /// The addresses whose history is truncated in this response.
+    ///
+    /// The server returns a limited number of transactions for each script, 25 by default. The
+    /// rest of the history of an address is in the following pages of a request for that
+    /// address only.
+    ///
+    /// In the response for a descriptor, the scripts without an address are in the form
+    /// `non_address_script:<derivation_index>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_more: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone, Ord, PartialOrd)]

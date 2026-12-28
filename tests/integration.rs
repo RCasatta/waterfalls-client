@@ -15,6 +15,38 @@ async fn launch_test_env() -> waterfalls::test_env::TestEnv {
     waterfalls::test_env::launch(exe, waterfalls::be::Family::Bitcoin).await
 }
 
+/// Launch a server returning at most 2 transactions for a script, and send 3 to an address.
+///
+/// Returns also the address and the transactions, one for each block.
+#[cfg(any(feature = "blocking", feature = "async"))]
+async fn launch_with_truncated_history() -> (
+    waterfalls::test_env::TestEnv,
+    bitcoin::Address,
+    Vec<bitcoin::Txid>,
+) {
+    let exe = std::env::var("BITCOIND_EXEC").expect("BITCOIND_EXEC must be set");
+    let family = waterfalls::be::Family::Bitcoin;
+    let test_env = waterfalls::test_env::launch_with_max_txs_seen(exe, family, 2).await;
+    // Not of the wallet of the node, which could spend its outputs in the next transactions
+    let script = bitcoin::ScriptBuf::from_bytes([&[0, 20], &[1; 20][..]].concat());
+    let address = bitcoin::Address::from_script(&script, Network::Regtest).unwrap();
+    let mut txids = vec![];
+    for _ in 0..3 {
+        let to = waterfalls::be::Address::Bitcoin(address.clone());
+        txids.push(convert_txid(test_env.send_to(&to, 10000)));
+        test_env.node_generate(1).await;
+    }
+    (test_env, address, txids)
+}
+
+/// The transactions of the only script in `response`.
+#[cfg(any(feature = "blocking", feature = "async"))]
+fn txids(response: &WaterfallResponse) -> Vec<bitcoin::Txid> {
+    let histories = &response.txs_seen["addresses"];
+    assert_eq!(histories.len(), 1);
+    histories[0].iter().map(|seen| seen.txid).collect()
+}
+
 #[cfg(any(feature = "blocking", feature = "async"))]
 // Helper functions to convert between waterfalls types and bitcoin types
 fn convert_txid(waterfalls_txid: waterfalls::be::Txid) -> bitcoin::Txid {
@@ -618,6 +650,36 @@ async fn test_client_with_headers_async() {
 
     // Assert we got a valid block hash
     assert!(!tip_hash_async.to_string().is_empty());
+
+    test_env.shutdown().await;
+}
+
+#[cfg(feature = "blocking")]
+#[test]
+fn test_truncated_history_blocking() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (test_env, address, expected) = rt.block_on(launch_with_truncated_history());
+    let client = Builder::new(test_env.base_url()).build_blocking();
+
+    let first = client
+        .waterfalls_addresses(std::slice::from_ref(&address))
+        .unwrap();
+    assert_eq!(txids(&first), expected[..2]);
+    assert_eq!(first.has_more, Some(vec![address.to_string()]));
+
+    rt.block_on(test_env.shutdown());
+}
+
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn test_truncated_history_async() {
+    let (test_env, address, expected) = launch_with_truncated_history().await;
+    let client = Builder::new(test_env.base_url()).build_async().unwrap();
+
+    let addresses = [address.clone()];
+    let first = client.waterfalls_addresses(&addresses).await.unwrap();
+    assert_eq!(txids(&first), expected[..2]);
+    assert_eq!(first.has_more, Some(vec![address.to_string()]));
 
     test_env.shutdown().await;
 }

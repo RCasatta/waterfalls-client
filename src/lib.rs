@@ -349,6 +349,7 @@ mod tests {
             page: 0,
             tip: None,
             tip_meta: None,
+            has_more: None,
         };
         assert!(empty_response.is_empty());
 
@@ -360,6 +361,7 @@ mod tests {
             page: 0,
             tip: None,
             tip_meta: None,
+            has_more: None,
         };
         assert!(empty_vectors_response.is_empty());
 
@@ -381,8 +383,25 @@ mod tests {
             page: 0,
             tip: None,
             tip_meta: None,
+            has_more: None,
         };
         assert!(!non_empty_response.is_empty());
+    }
+
+    #[test]
+    fn test_has_more() {
+        let without = r#"{"txs_seen":{},"page":0}"#;
+        let response: WaterfallResponse = serde_json::from_str(without).unwrap();
+        assert_eq!(response.has_more, None);
+        assert_eq!(serde_json::to_string(&response).unwrap(), without);
+
+        let with = r#"{"txs_seen":{},"page":0,"has_more":["non_address_script:3"]}"#;
+        let response: WaterfallResponse = serde_json::from_str(with).unwrap();
+        assert_eq!(
+            response.has_more,
+            Some(vec!["non_address_script:3".to_string()])
+        );
+        assert_eq!(serde_json::to_string(&response).unwrap(), with);
     }
 
     #[cfg(feature = "blocking")]
