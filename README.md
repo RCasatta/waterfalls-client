@@ -1,121 +1,110 @@
 # waterfalls-client
 
-[Waterfalls](https://github.com/RCasatta/waterfalls) API client library. Supports plaintext, TLS and Onion servers. Blocking or async.
+Client library for the [Waterfalls](https://github.com/RCasatta/waterfalls) API, blocking or async, with
+support for TLS and SOCKS proxies.
 
-## Overview
+A Waterfalls server returns the history of all the scripts of a descriptor, or of many addresses, in a
+single response. It has also some of the endpoints of Esplora: transactions, block headers, fee estimates
+and broadcast.
 
-This library provides both blocking and asynchronous HTTP clients for interacting with Waterfalls servers. It supports querying transaction histories, UTXO data, and blockchain information using Bitcoin descriptors or addresses.
-
-## Features
-
-- **Blocking and Async clients** - Choose the right client for your use case
-- **Waterfalls API support** - Query with descriptors or addresses  
-- **Compatible endpoints** - Transaction retrieval, block headers, broadcasting
-- **Proxy support** - SOCKS proxy support for privacy
-- **TLS/SSL support** - Secure connections with multiple TLS backends
-- **Retry logic** - Automatic retries for temporary failures
+The library is tested with version 0.11 of the server.
 
 ## Usage
 
-### Creating a Client
+### Blocking
 
-```rust
+```rust,no_run
 use waterfalls_client::Builder;
 
-// Blocking client
-let builder = Builder::new("https://waterfalls.example.com/api");
-let blocking_client = builder.build_blocking();
+# fn main() -> Result<(), waterfalls_client::Error> {
+let client = Builder::new("http://localhost:3102").build_blocking();
 
-// Async client  
-let builder = Builder::new("https://waterfalls.example.com/api");
-let async_client = builder.build_async()?;
+let response = client.waterfalls("wpkh(tpub.../<0;1>/*)")?;
+for (descriptor, histories) in &response.txs_seen {
+    for (index, history) in histories.iter().enumerate() {
+        for tx_seen in history {
+            println!("{descriptor} {index}: {} at {}", tx_seen.txid, tx_seen.height);
+        }
+    }
+}
+# Ok(())
+# }
 ```
 
-### Querying with Descriptors
+### Async
 
-```rust
-// Query with a Bitcoin descriptor
-let descriptor = "wpkh(xpub.../*)";
-let response = client.waterfalls(descriptor).await?;
+```rust,no_run
+use waterfalls_client::Builder;
 
-// Query with specific parameters
-let response = client.waterfalls_version(descriptor, 2, None, None, false).await?;
-```
+# async fn example() -> Result<(), waterfalls_client::Error> {
+let url = "https://waterfalls.liquidwebwallet.org/bitcoinsignet/api";
+let client = Builder::new(url).build_async()?;
 
-### Querying with Addresses
-
-```rust
-use bitcoin::Address;
-
-let addresses = vec![address1, address2];
-let response = client.waterfalls_addresses(&addresses).await?;
-```
-
-### Compatible Endpoints
-
-```rust
-// Get transaction
-let tx = client.get_tx(&txid).await?;
-
-// Get block header  
-let header = client.get_header_by_hash(&block_hash).await?;
-
-// Get tip hash
 let tip = client.get_tip_hash().await?;
-
-// Broadcast transaction
-client.broadcast(&transaction).await?;
+let header = client.get_header_by_hash(&tip).await?;
+let fees = client.get_fee_estimates().await?;
+# Ok(())
+# }
 ```
 
-## Testing
+### Long histories
 
-The library includes comprehensive unit and integration tests.
+The server returns a limited number of transactions for each script, 25 by default. `has_more` lists the
+addresses with more, to ask for page by page. The chain can change between two pages, in this case start
+again from the first one:
 
-### Unit Tests
+```rust,no_run
+use bitcoin::Address;
+use waterfalls_client::{BlockingClient, Error, TxSeen};
 
-Run the unit tests (no external dependencies required):
-
-```bash
-nix develop -c cargo test --lib
+/// The history of `address`, or `None` if the chain changed while reading it.
+fn history(client: &BlockingClient, address: &Address) -> Result<Option<Vec<TxSeen>>, Error> {
+    let mut history = vec![];
+    let mut tip = None;
+    for page in 0.. {
+        let response = client.waterfalls_address_page(address, page)?;
+        if page > 0 && response.tip_meta != tip {
+            return Ok(None);
+        }
+        tip = response.tip_meta;
+        history.extend(response.txs_seen.into_values().flatten().flatten());
+        if response.has_more.is_none_or(|addresses| addresses.is_empty()) {
+            break;
+        }
+    }
+    Ok(Some(history))
+}
 ```
 
-### Simple Integration Tests
+### Retries
 
-Basic integration tests that don't require external dependencies:
+GET requests are sent again when the server answers 429, 500 or 503, up to `Builder::max_retries` times.
+Broadcasting is never retried, since the outcome of the first attempt may be unknown.
 
-```bash
-nix develop -c cargo test --test simple_integration
-```
+## Features
 
-These verify client construction, error handling, and API signatures.
+The default ones are `blocking`, `async`, `async-https` and `tokio`. Note that the blocking client has no TLS
+by default.
 
-### Full Integration Tests
+- `blocking`: the blocking client, with [minreq](https://docs.rs/minreq) and support for proxies
+  - `blocking-https`: with TLS, using the default backend of `minreq`
+  - `blocking-https-rustls`: with TLS, using `rustls`
+  - `blocking-https-native`: with TLS, using the library of the platform
+  - `blocking-https-bundled`: with TLS, using a bundled OpenSSL
+- `async`: the async client, with [reqwest](https://docs.rs/reqwest) and support for proxies
+  - `async-https`: with TLS, using the default backend of `reqwest`
+  - `async-https-native`: with TLS, using the library of the platform
+  - `async-https-rustls`: with TLS, using `rustls`
+  - `async-https-rustls-manual-roots`: with TLS, using `rustls` without root certificates
 
-**Note**: Uses waterfalls 0.9.4+ with type conversions between waterfalls::be and bitcoin types.
-
-Integration tests require a running Waterfalls server with bitcoind. The tests use the `waterfalls` crate's `test_env` feature to automatically set up test environments.
-
-**Prerequisites:**
-- Environment variables `BITCOIND_EXEC` and `ELEMENTSD_EXEC` are automatically set in the nix environment
-
-**Run integration tests:**
-```bash
-nix develop -c cargo test --test integration
-```
-
-The integration tests cover:
-- All waterfalls-specific endpoints (`waterfalls`, `waterfalls_addresses`, etc.)
-- Compatible Esplora endpoints (`get_tx`, `get_header_by_hash`, etc.)  
-- Server information endpoints (`server_recipient`, `server_address`)
-- Both blocking and async clients
-- Type conversions from waterfalls::be types to bitcoin types
+The minimum Rust version is 1.88.0.
 
 ## Development
 
-This project uses Nix for reproducible development environments:
+`nix develop`, or direnv, provides the toolchain and the `bitcoind` used by the integration tests. Without
+nix, set `BITCOIND_EXEC` to the path of the executable.
 
 ```bash
-nix develop  # Enter development shell
-cargo check  # Check compilation
-cargo test   # Run tests
+cargo test
+cargo test --all-features -- --ignored    # uses public servers
 ```

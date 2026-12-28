@@ -1,72 +1,8 @@
-//! An extensible blocking/async Waterfalls client
-//!
-//! This library provides an extensible blocking and
-//! async Waterfalls client to query Waterfalls's backend.
-//!
-//! The library provides the possibility to build a blocking
-//! client using [`minreq`] and an async client using [`reqwest`].
-//! The library supports communicating to Waterfalls via a proxy
-//! and also using TLS (SSL) for secure communication.
-//!
-//!
-//! ## Usage
-//!
-//! You can create a blocking client as follows:
-//!
-//! ```no_run
-//! # #[cfg(feature = "blocking")]
-//! # {
-//! use waterfalls_client::Builder;
-//! let builder = Builder::new("https://blockstream.info/testnet/api");
-//! let blocking_client = builder.build_blocking();
-//! # Ok::<(), waterfalls_client::Error>(());
-//! # }
-//! ```
-//!
-//! Here is an example of how to create an asynchronous client.
-//!
-//! ```no_run
-//! # #[cfg(all(feature = "async", feature = "tokio"))]
-//! # {
-//! use waterfalls_client::Builder;
-//! let builder = Builder::new("https://blockstream.info/testnet/api");
-//! let async_client = builder.build_async();
-//! # Ok::<(), waterfalls_client::Error>(());
-//! # }
-//! ```
-//!
-//! ## Features
-//!
-//! By default the library enables all features. To specify
-//! specific features, set `default-features` to `false` in your `Cargo.toml`
-//! and specify the features you want. This will look like this:
-//!
-//! `waterfalls-client = { version = "*", default-features = false, features =
-//! ["blocking"] }`
-//!
-//! * `blocking` enables [`minreq`], the blocking client with proxy.
-//! * `blocking-https` enables [`minreq`], the blocking client with proxy and TLS (SSL) capabilities
-//!   using the default [`minreq`] backend.
-//! * `blocking-https-rustls` enables [`minreq`], the blocking client with proxy and TLS (SSL)
-//!   capabilities using the `rustls` backend.
-//! * `blocking-https-native` enables [`minreq`], the blocking client with proxy and TLS (SSL)
-//!   capabilities using the platform's native TLS backend (likely OpenSSL).
-//! * `blocking-https-bundled` enables [`minreq`], the blocking client with proxy and TLS (SSL)
-//!   capabilities using a bundled OpenSSL library backend.
-//! * `async` enables [`reqwest`], the async client with proxy capabilities.
-//! * `async-https` enables [`reqwest`], the async client with support for proxying and TLS (SSL)
-//!   using the default [`reqwest`] TLS backend.
-//! * `async-https-native` enables [`reqwest`], the async client with support for proxying and TLS
-//!   (SSL) using the platform's native TLS backend (likely OpenSSL).
-//! * `async-https-rustls` enables [`reqwest`], the async client with support for proxying and TLS
-//!   (SSL) using the `rustls` TLS backend.
-//! * `async-https-rustls-manual-roots` enables [`reqwest`], the async client with support for
-//!   proxying and TLS (SSL) using the `rustls` TLS backend without using its the default root
-//!   certificates.
-//!
-//! [`dont remove this line or cargo doc will break`]: https://example.com
-#![cfg_attr(not(feature = "minreq"), doc = "[`minreq`]: https://docs.rs/minreq")]
-#![cfg_attr(not(feature = "reqwest"), doc = "[`reqwest`]: https://docs.rs/reqwest")]
+// The examples use both clients
+#![cfg_attr(
+    any(not(doctest), all(feature = "blocking", feature = "async")),
+    doc = include_str!("../README.md")
+)]
 #![allow(clippy::result_large_err)]
 
 use std::collections::HashMap;
