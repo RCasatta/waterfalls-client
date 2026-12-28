@@ -711,7 +711,15 @@ async fn test_truncated_history_async() {
 // Production Tests using real URLs and descriptors
 //
 
-#[cfg(any(feature = "blocking", feature = "async"))]
+#[cfg(any(
+    feature = "blocking-https",
+    feature = "blocking-https-rustls",
+    feature = "blocking-https-native",
+    feature = "blocking-https-bundled",
+    feature = "async-https",
+    feature = "async-https-rustls",
+    feature = "async-https-native"
+))]
 fn get_production_url(network: Network) -> Option<&'static str> {
     match network {
         Network::Bitcoin => Some("https://waterfalls.liquidwebwallet.org/bitcoin/api"),
@@ -720,7 +728,15 @@ fn get_production_url(network: Network) -> Option<&'static str> {
     }
 }
 
-#[cfg(any(feature = "blocking", feature = "async"))]
+#[cfg(any(
+    feature = "blocking-https",
+    feature = "blocking-https-rustls",
+    feature = "blocking-https-native",
+    feature = "blocking-https-bundled",
+    feature = "async-https",
+    feature = "async-https-rustls",
+    feature = "async-https-native"
+))]
 fn get_production_descriptor(network: Network) -> Option<&'static str> {
     match network {
         Network::Bitcoin => Some("sh(wpkh(xpub6C6nQwHaWbSrzs5tZ1q7m5R9cPK9eYpNMFesiXsYrgc1P8bvLLAet9JfHjYXKjToD8cBRswJXXbbFpXgwsswVPAZzKMa1jUp2kVkGVUaJa7/<0;1>/*))"),
@@ -729,7 +745,15 @@ fn get_production_descriptor(network: Network) -> Option<&'static str> {
     }
 }
 
-#[cfg(any(feature = "blocking", feature = "async"))]
+#[cfg(any(
+    feature = "blocking-https",
+    feature = "blocking-https-rustls",
+    feature = "blocking-https-native",
+    feature = "blocking-https-bundled",
+    feature = "async-https",
+    feature = "async-https-rustls",
+    feature = "async-https-native"
+))]
 fn assert_result(response: &WaterfallResponse, min_txseens: usize) {
     // Count total transactions across all keys and nested vectors
     let total_transactions = response
@@ -758,7 +782,12 @@ fn assert_result(response: &WaterfallResponse, min_txseens: usize) {
     );
 }
 
-#[cfg(feature = "blocking-https")]
+#[cfg(any(
+    feature = "blocking-https",
+    feature = "blocking-https-rustls",
+    feature = "blocking-https-native",
+    feature = "blocking-https-bundled"
+))]
 fn test_blocking(network: Network, min_txseens: usize) {
     let url = get_production_url(network).expect("URL not found for network");
     let descriptor = get_production_descriptor(network).expect("Descriptor not found for network");
@@ -775,7 +804,11 @@ fn test_blocking(network: Network, min_txseens: usize) {
     println!("Blocking {network:?} test passed");
 }
 
-#[cfg(feature = "async")]
+#[cfg(any(
+    feature = "async-https",
+    feature = "async-https-rustls",
+    feature = "async-https-native"
+))]
 async fn test_async(network: Network, min_txseens: usize) {
     let url = get_production_url(network).expect("URL not found for network");
     let descriptor = get_production_descriptor(network).expect("Descriptor not found for network");
@@ -791,28 +824,46 @@ async fn test_async(network: Network, min_txseens: usize) {
     println!("Async {network:?} test passed");
 }
 
-#[cfg(feature = "blocking-https")]
+#[cfg(any(
+    feature = "blocking-https",
+    feature = "blocking-https-rustls",
+    feature = "blocking-https-native",
+    feature = "blocking-https-bundled"
+))]
 #[test]
 #[ignore]
 fn test_blocking_mainnet() {
     test_blocking(Network::Bitcoin, 28);
 }
 
-#[cfg(feature = "blocking-https")]
+#[cfg(any(
+    feature = "blocking-https",
+    feature = "blocking-https-rustls",
+    feature = "blocking-https-native",
+    feature = "blocking-https-bundled"
+))]
 #[test]
 #[ignore]
 fn test_blocking_signet() {
     test_blocking(Network::Signet, 5);
 }
 
-#[cfg(feature = "async")]
+#[cfg(any(
+    feature = "async-https",
+    feature = "async-https-rustls",
+    feature = "async-https-native"
+))]
 #[tokio::test]
 #[ignore]
 async fn test_async_mainnet() {
     test_async(Network::Bitcoin, 28).await;
 }
 
-#[cfg(feature = "async")]
+#[cfg(any(
+    feature = "async-https",
+    feature = "async-https-rustls",
+    feature = "async-https-native"
+))]
 #[tokio::test]
 #[ignore]
 async fn test_async_signet() {
