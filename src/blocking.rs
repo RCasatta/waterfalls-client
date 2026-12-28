@@ -296,7 +296,11 @@ impl BlockingClient {
         self.get_response_json_with_query("/fee-estimates", &[])
     }
 
-    /// Get transaction history for the specified address in Esplora-compatible format
+    /// Get the JSON with the transaction history of an address, in a format similar to Esplora
+    ///
+    /// Each entry has only the `txid`, and a `status` with `block_height`, -1 in the mempool, and
+    /// `block_hash`. The history is truncated without notice: use
+    /// [`waterfalls_addresses`](Self::waterfalls_addresses) to have it complete.
     pub fn get_address_txs(&self, address: &Address) -> Result<String, Error> {
         let path = format!("/address/{address}/txs");
         self.get_response_str(&path)
