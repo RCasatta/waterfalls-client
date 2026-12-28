@@ -39,6 +39,12 @@ The tags up to `v0.9.0` are releases of `esplora-client`, which this crate is a 
   - The default port of an HTTP proxy is 80.
   - The environment variable `MINREQ_TIMEOUT` has no effect, and `NO_PROXY` is respected.
   - `BlockingClient::broadcast` doesn't follow redirects, it returns them as an `Error::HttpResponse`.
+- `reqwest` is updated from 0.12 to 0.13. It is in the API, in `AsyncClient::client`, `AsyncClient::from_client`
+  and `Error::Reqwest`.
+  - `async-https`, which is a default feature, uses `rustls` instead of the TLS library of the platform.
+    Use `async-https-native` for the latter.
+  - `rustls` takes the root certificates from the platform, and uses `aws-lc`, which needs a C compiler
+    to build.
 - The minimum Rust version is 1.88.0. The declared one was 1.63.0, but it wasn't checked.
 - `Error` is `#[non_exhaustive]`.
 
