@@ -123,6 +123,22 @@ impl WaterfallResponse {
     }
 }
 
+/// Proof of inclusion of a transaction in a block, in the format of Esplora
+///
+/// It isn't verified by the client: to do it, compute the root from the txid and `merkle`, and
+/// compare it with the one in the header of the block at `block_height`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct MerkleProof {
+    /// The height of the block including the transaction
+    pub block_height: u32,
+    /// The sibling hashes from the leaf to the root, empty if the block has only one transaction
+    ///
+    /// They are not txids, except the first, but they have the same byte order.
+    pub merkle: Vec<Txid>,
+    /// The position of the transaction in the block, starting from 0
+    pub pos: usize,
+}
+
 /// The confirmation status of a transaction, in the format of Esplora
 ///
 /// No method returns it: it is here for the crates that offer an Esplora-like API.

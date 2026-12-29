@@ -218,6 +218,65 @@ async fn fee_estimates_async() {
     assert_eq!(requests.recv().unwrap().target, "GET /fee-estimates");
 }
 
+/// The responses for a transaction with a proof, an unknown one, one in the mempool, and the one of
+/// a server without the endpoint.
+const MERKLE_PROOFS: &[(u16, &str)] = &[
+    (
+        200,
+        r#"{"block_height":102,"merkle":["0000000000000000000000000000000000000000000000000000000000000001"],"pos":1}"#,
+    ),
+    (404, "CannotFindTx"),
+    (404, "TxNotConfirmed"),
+    (404, "endpoint not found"),
+];
+
+fn merkle_proof() -> waterfalls_client::MerkleProof {
+    let sibling = format!("{:064x}", 1).parse().unwrap();
+    waterfalls_client::MerkleProof {
+        block_height: 102,
+        merkle: vec![sibling],
+        pos: 1,
+    }
+}
+
+#[cfg(feature = "blocking")]
+#[test]
+fn merkle_proof_blocking() {
+    let (builder, requests) = serve(MERKLE_PROOFS);
+    let client = builder.build_blocking();
+    let txid = tx().compute_txid();
+    let proof = client.get_merkle_proof(&txid).unwrap();
+    assert_eq!(proof, Some(merkle_proof()));
+    assert_eq!(client.get_merkle_proof(&txid).unwrap(), None);
+    assert_eq!(client.get_merkle_proof(&txid).unwrap(), None);
+    let result = client.get_merkle_proof(&txid);
+    assert!(
+        matches!(result, Err(Error::HttpResponse { status: 404, .. })),
+        "{result:?}"
+    );
+    let target = requests.recv().unwrap().target;
+    assert_eq!(target, format!("GET /tx/{txid}/merkle-proof"));
+}
+
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn merkle_proof_async() {
+    let (builder, requests) = serve(MERKLE_PROOFS);
+    let client = builder.build_async().unwrap();
+    let txid = tx().compute_txid();
+    let proof = client.get_merkle_proof(&txid).await.unwrap();
+    assert_eq!(proof, Some(merkle_proof()));
+    assert_eq!(client.get_merkle_proof(&txid).await.unwrap(), None);
+    assert_eq!(client.get_merkle_proof(&txid).await.unwrap(), None);
+    let result = client.get_merkle_proof(&txid).await;
+    assert!(
+        matches!(result, Err(Error::HttpResponse { status: 404, .. })),
+        "{result:?}"
+    );
+    let target = requests.recv().unwrap().target;
+    assert_eq!(target, format!("GET /tx/{txid}/merkle-proof"));
+}
+
 /// Like [`serve`], but all the responses are given on the first connection.
 ///
 /// Another connection isn't accepted: a request using it times out.

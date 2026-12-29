@@ -28,7 +28,9 @@ use bitcoin::hex::{DisplayHex, FromHex};
 use bitcoin::Address;
 use bitcoin::{block::Header as BlockHeader, BlockHash, Transaction, Txid};
 
-use crate::{Builder, Error, WaterfallResponse, BASE_BACKOFF_MILLIS, RETRYABLE_ERROR_CODES};
+use crate::{
+    Builder, Error, MerkleProof, WaterfallResponse, BASE_BACKOFF_MILLIS, RETRYABLE_ERROR_CODES,
+};
 
 /// How many connections are kept open for the next requests.
 const MAX_IDLE_CONNECTIONS: usize = 10;
@@ -148,6 +150,22 @@ impl BlockingClient {
         match self.get_tx(txid) {
             Ok(Some(tx)) => Ok(tx),
             Ok(None) => Err(Error::TransactionNotFound(*txid)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Get the [`MerkleProof`] of a transaction given its [`Txid`], to verify that it's in a block
+    ///
+    /// It's `None` if the server doesn't know the transaction, or if it isn't confirmed. A reorg
+    /// changes the proof.
+    ///
+    /// It needs version 0.12 of the server, or later: the older ones don't have this endpoint,
+    /// which results in an [`Error::HttpResponse`] with status 404.
+    pub fn get_merkle_proof(&self, txid: &Txid) -> Result<Option<MerkleProof>, Error> {
+        let path = format!("/tx/{txid}/merkle-proof");
+        match self.get_response_json_with_query(&path, &[]) {
+            Ok(proof) => Ok(Some(proof)),
+            Err(e) if e.is_merkle_proof_not_found() => Ok(None),
             Err(e) => Err(e),
         }
     }

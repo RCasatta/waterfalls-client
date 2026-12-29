@@ -9,6 +9,11 @@ The tags up to `v0.9.0` are releases of `esplora-client`, which this crate is a 
 
 ## [Unreleased]
 
+### Added
+
+- `get_merkle_proof`, for the proof of inclusion of a transaction in its block, and the type
+  `MerkleProof`. It needs version 0.12 of the server, or later.
+
 ## [0.3.0] - 2026-12-28
 
 ### Fixed

@@ -152,6 +152,20 @@ pub enum Error {
     InvalidHttpHeaderValue(String),
 }
 
+#[cfg(any(feature = "blocking", feature = "async"))]
+impl Error {
+    /// Whether the server answered that a transaction has no merkle proof.
+    ///
+    /// The status isn't enough: a server without the endpoint answers 404 too.
+    fn is_merkle_proof_not_found(&self) -> bool {
+        matches!(
+            self,
+            Error::HttpResponse { status: 404, message }
+                if message == "CannotFindTx" || message == "TxNotConfirmed"
+        )
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
