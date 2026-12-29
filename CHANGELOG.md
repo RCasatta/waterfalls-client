@@ -9,6 +9,8 @@ The tags up to `v0.9.0` are releases of `esplora-client`, which this crate is a 
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-29
+
 ### Added
 
 - `get_tx_status`, for whether a transaction is confirmed and in which block. It needs
