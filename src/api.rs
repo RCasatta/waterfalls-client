@@ -141,7 +141,7 @@ pub struct MerkleProof {
 
 /// The confirmation status of a transaction, in the format of Esplora
 ///
-/// No method returns it: it is here for the crates that offer an Esplora-like API.
+/// The fields of the block are `None` if the transaction isn't confirmed.
 #[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct TxStatus {
     pub confirmed: bool,

@@ -29,7 +29,8 @@ use bitcoin::Address;
 use bitcoin::{block::Header as BlockHeader, BlockHash, Transaction, Txid};
 
 use crate::{
-    Builder, Error, MerkleProof, WaterfallResponse, BASE_BACKOFF_MILLIS, RETRYABLE_ERROR_CODES,
+    Builder, Error, MerkleProof, TxStatus, WaterfallResponse, BASE_BACKOFF_MILLIS,
+    RETRYABLE_ERROR_CODES,
 };
 
 /// How many connections are kept open for the next requests.
@@ -150,6 +151,23 @@ impl BlockingClient {
         match self.get_tx(txid) {
             Ok(Some(tx)) => Ok(tx),
             Ok(None) => Err(Error::TransactionNotFound(*txid)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Get the [`TxStatus`] of a transaction given its [`Txid`]: whether it's confirmed, and where
+    ///
+    /// It's `None` if the transaction is neither in the chain nor in the mempool. A transaction is
+    /// found right after its broadcast, while the waterfalls endpoints may return it later. One in
+    /// a block that the server has not indexed yet is unconfirmed.
+    ///
+    /// It needs version 0.12 of the server, or later: the older ones don't have this endpoint,
+    /// which results in an [`Error::HttpResponse`] with status 404.
+    pub fn get_tx_status(&self, txid: &Txid) -> Result<Option<TxStatus>, Error> {
+        let path = format!("/tx/{txid}/status");
+        match self.get_response_json_with_query(&path, &[]) {
+            Ok(status) => Ok(Some(status)),
+            Err(e) if e.is_tx_not_found() => Ok(None),
             Err(e) => Err(e),
         }
     }

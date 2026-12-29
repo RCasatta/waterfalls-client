@@ -11,6 +11,8 @@ The tags up to `v0.9.0` are releases of `esplora-client`, which this crate is a 
 
 ### Added
 
+- `get_tx_status`, for whether a transaction is confirmed and in which block. It needs
+  version 0.12 of the server, or later.
 - `get_merkle_proof`, for the proof of inclusion of a transaction in its block, and the type
   `MerkleProof`. It needs version 0.12 of the server, or later.
 

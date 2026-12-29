@@ -4,10 +4,11 @@ Client library for the [Waterfalls](https://github.com/RCasatta/waterfalls) API,
 support for TLS and SOCKS proxies.
 
 A Waterfalls server returns the history of all the scripts of a descriptor, or of many addresses, in a
-single response. It has also some of the endpoints of Esplora: transactions, merkle proofs, block headers,
-fee estimates and broadcast.
+single response. It has also some of the endpoints of Esplora: transactions, their status and merkle
+proofs, block headers, fee estimates and broadcast.
 
-The library is tested with version 0.11 of the server. `get_merkle_proof` needs version 0.12.
+The library is tested with version 0.11 of the server. `get_tx_status` and
+`get_merkle_proof` need version 0.12.
 
 ## Usage
 

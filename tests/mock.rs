@@ -218,6 +218,67 @@ async fn fee_estimates_async() {
     assert_eq!(requests.recv().unwrap().target, "GET /fee-estimates");
 }
 
+/// The responses for a confirmed transaction, one in the mempool, an unknown one, and the one of a
+/// server without the endpoint.
+const TX_STATUSES: &[(u16, &str)] = &[
+    (
+        200,
+        r#"{"confirmed":true,"block_height":102,"block_hash":"0000000000000000000000000000000000000000000000000000000000000001","block_time":7}"#,
+    ),
+    (200, r#"{"confirmed":false}"#),
+    (404, "CannotFindTx"),
+    (404, "endpoint not found"),
+];
+
+fn tx_status(confirmed: bool) -> waterfalls_client::TxStatus {
+    waterfalls_client::TxStatus {
+        confirmed,
+        block_height: confirmed.then_some(102),
+        block_hash: confirmed.then(|| format!("{:064x}", 1).parse().unwrap()),
+        block_time: confirmed.then_some(7),
+    }
+}
+
+#[cfg(feature = "blocking")]
+#[test]
+fn tx_status_blocking() {
+    let (builder, requests) = serve(TX_STATUSES);
+    let client = builder.build_blocking();
+    let txid = tx().compute_txid();
+    let status = client.get_tx_status(&txid).unwrap();
+    assert_eq!(status, Some(tx_status(true)));
+    let status = client.get_tx_status(&txid).unwrap();
+    assert_eq!(status, Some(tx_status(false)));
+    assert_eq!(client.get_tx_status(&txid).unwrap(), None);
+    let result = client.get_tx_status(&txid);
+    assert!(
+        matches!(result, Err(Error::HttpResponse { status: 404, .. })),
+        "{result:?}"
+    );
+    let target = requests.recv().unwrap().target;
+    assert_eq!(target, format!("GET /tx/{txid}/status"));
+}
+
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn tx_status_async() {
+    let (builder, requests) = serve(TX_STATUSES);
+    let client = builder.build_async().unwrap();
+    let txid = tx().compute_txid();
+    let status = client.get_tx_status(&txid).await.unwrap();
+    assert_eq!(status, Some(tx_status(true)));
+    let status = client.get_tx_status(&txid).await.unwrap();
+    assert_eq!(status, Some(tx_status(false)));
+    assert_eq!(client.get_tx_status(&txid).await.unwrap(), None);
+    let result = client.get_tx_status(&txid).await;
+    assert!(
+        matches!(result, Err(Error::HttpResponse { status: 404, .. })),
+        "{result:?}"
+    );
+    let target = requests.recv().unwrap().target;
+    assert_eq!(target, format!("GET /tx/{txid}/status"));
+}
+
 /// The responses for a transaction with a proof, an unknown one, one in the mempool, and the one of
 /// a server without the endpoint.
 const MERKLE_PROOFS: &[(u16, &str)] = &[

@@ -154,15 +154,20 @@ pub enum Error {
 
 #[cfg(any(feature = "blocking", feature = "async"))]
 impl Error {
-    /// Whether the server answered that a transaction has no merkle proof.
+    /// Whether the server answered that it doesn't know a transaction.
     ///
     /// The status isn't enough: a server without the endpoint answers 404 too.
+    fn is_tx_not_found(&self) -> bool {
+        matches!(self, Error::HttpResponse { status: 404, message } if message == "CannotFindTx")
+    }
+
+    /// Whether the server answered that a transaction has no merkle proof.
     fn is_merkle_proof_not_found(&self) -> bool {
-        matches!(
-            self,
-            Error::HttpResponse { status: 404, message }
-                if message == "CannotFindTx" || message == "TxNotConfirmed"
-        )
+        self.is_tx_not_found()
+            || matches!(
+                self,
+                Error::HttpResponse { status: 404, message } if message == "TxNotConfirmed"
+            )
     }
 }
 
