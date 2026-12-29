@@ -4,10 +4,13 @@
 //! an actual waterfalls server instance.
 
 #[cfg(any(feature = "blocking", feature = "async"))]
-use waterfalls_client::{Builder, WaterfallResponse};
+use waterfalls_client::{Builder, MerkleProof, TxStatus, WaterfallResponse};
 
 #[cfg(any(feature = "blocking", feature = "async"))]
-use bitcoin::Network;
+use bitcoin::{
+    hashes::{sha256d, Hash},
+    Network,
+};
 
 #[cfg(any(feature = "blocking", feature = "async"))]
 async fn launch_test_env() -> waterfalls::test_env::TestEnv {
@@ -703,6 +706,109 @@ async fn test_truncated_history_async() {
     assert_eq!(last.page, 1);
     assert_eq!(last.has_more, None);
     assert_eq!(last.tip_meta, first.tip_meta);
+
+    test_env.shutdown().await;
+}
+
+#[cfg(any(feature = "blocking", feature = "async"))]
+const UNCONFIRMED: TxStatus = TxStatus {
+    confirmed: false,
+    block_height: None,
+    block_hash: None,
+    block_time: None,
+};
+
+/// The merkle root of the block resulting from `proof`.
+#[cfg(any(feature = "blocking", feature = "async"))]
+fn merkle_root(txid: &bitcoin::Txid, proof: &MerkleProof) -> bitcoin::TxMerkleNode {
+    let mut pos = proof.pos;
+    let mut hash = txid.to_byte_array();
+    for sibling in &proof.merkle {
+        let sibling = sibling.to_byte_array();
+        let pair = if pos % 2 == 0 {
+            [hash, sibling].concat()
+        } else {
+            [sibling, hash].concat()
+        };
+        hash = sha256d::Hash::hash(&pair).to_byte_array();
+        pos /= 2;
+    }
+    bitcoin::TxMerkleNode::from_byte_array(hash)
+}
+
+#[cfg(feature = "blocking")]
+#[test]
+fn test_tx_status_and_merkle_proof_blocking() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let test_env = rt.block_on(launch_test_env());
+    let client = Builder::new(test_env.base_url()).build_blocking();
+
+    let unknown = bitcoin::Txid::from_byte_array([1; 32]);
+    assert_eq!(client.get_tx_status(&unknown).unwrap(), None);
+    assert_eq!(client.get_merkle_proof(&unknown).unwrap(), None);
+
+    let address = test_env.get_new_address(None);
+    let txids: Vec<_> = (0..4)
+        .map(|_| convert_txid(test_env.send_to(&address, 10000)))
+        .collect();
+    for txid in &txids {
+        let status = client.get_tx_status(txid).unwrap().unwrap();
+        assert_eq!(status, UNCONFIRMED);
+        assert_eq!(client.get_merkle_proof(txid).unwrap(), None);
+    }
+
+    rt.block_on(test_env.node_generate(1));
+    let tip = client.get_tip_hash().unwrap();
+    let header = client.get_header_by_hash(&tip).unwrap();
+    for txid in &txids {
+        let status = client.get_tx_status(txid).unwrap().unwrap();
+        assert!(status.confirmed);
+        assert_eq!(status.block_hash, Some(tip));
+        assert_eq!(status.block_time, Some(header.time.into()));
+        let proof = client.get_merkle_proof(txid).unwrap().unwrap();
+        assert_eq!(status.block_height, Some(proof.block_height));
+        // the coinbase and the 4 transactions
+        assert_eq!(proof.merkle.len(), 3);
+        assert_eq!(merkle_root(txid, &proof), header.merkle_root);
+    }
+
+    rt.block_on(test_env.shutdown());
+}
+
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn test_tx_status_and_merkle_proof_async() {
+    let test_env = launch_test_env().await;
+    let client = Builder::new(test_env.base_url()).build_async().unwrap();
+
+    let unknown = bitcoin::Txid::from_byte_array([1; 32]);
+    assert_eq!(client.get_tx_status(&unknown).await.unwrap(), None);
+    assert_eq!(client.get_merkle_proof(&unknown).await.unwrap(), None);
+
+    let address = test_env.get_new_address(None);
+    let txids: Vec<_> = (0..4)
+        .map(|_| convert_txid(test_env.send_to(&address, 10000)))
+        .collect();
+    for txid in &txids {
+        let status = client.get_tx_status(txid).await.unwrap().unwrap();
+        assert_eq!(status, UNCONFIRMED);
+        assert_eq!(client.get_merkle_proof(txid).await.unwrap(), None);
+    }
+
+    test_env.node_generate(1).await;
+    let tip = client.get_tip_hash().await.unwrap();
+    let header = client.get_header_by_hash(&tip).await.unwrap();
+    for txid in &txids {
+        let status = client.get_tx_status(txid).await.unwrap().unwrap();
+        assert!(status.confirmed);
+        assert_eq!(status.block_hash, Some(tip));
+        assert_eq!(status.block_time, Some(header.time.into()));
+        let proof = client.get_merkle_proof(txid).await.unwrap().unwrap();
+        assert_eq!(status.block_height, Some(proof.block_height));
+        // the coinbase and the 4 transactions
+        assert_eq!(proof.merkle.len(), 3);
+        assert_eq!(merkle_root(txid, &proof), header.merkle_root);
+    }
 
     test_env.shutdown().await;
 }

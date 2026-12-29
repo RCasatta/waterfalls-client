@@ -7,8 +7,8 @@ A Waterfalls server returns the history of all the scripts of a descriptor, or o
 single response. It has also some of the endpoints of Esplora: transactions, their status and merkle
 proofs, block headers, fee estimates and broadcast.
 
-The library is tested with version 0.11 of the server. `get_tx_status` and
-`get_merkle_proof` need version 0.12.
+The library is tested with version 0.12 of the server. The older ones don't have the endpoints of
+`get_tx_status` and `get_merkle_proof`.
 
 ## Usage
 
