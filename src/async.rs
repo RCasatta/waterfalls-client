@@ -236,6 +236,38 @@ impl<S: Sleeper> AsyncClient<S> {
         }
     }
 
+    /// Get a [`Transaction`] given its [`Txid`], with its [`TxStatus`] if the server returns it
+    ///
+    /// It's a single request, while [`get_tx`](Self::get_tx) and
+    /// [`get_tx_status`](Self::get_tx_status) are two. It's `None` if the server doesn't find the
+    /// transaction.
+    ///
+    /// The server returns the block only when it's too deep to be reorged out, so a status is always
+    /// a confirmed one. Without it the transaction may still be confirmed: ask
+    /// [`get_tx_status`](Self::get_tx_status). It's always missing with version 0.12 of the server,
+    /// or older.
+    pub async fn get_tx_and_status(
+        &self,
+        txid: &Txid,
+    ) -> Result<Option<(Transaction, Option<TxStatus>)>, Error> {
+        let url = format!("{}/tx/{txid}/raw", self.url);
+        let response = self.get_with_retry(&url, &[]).await?;
+
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            // read the body also if it's not used, otherwise the connection can't be used again
+            let message = response.text().await?;
+            return match status {
+                404 => Ok(None),
+                _ => Err(Error::HttpResponse { status, message }),
+            };
+        }
+
+        let headers = response.headers();
+        let status = TxStatus::from_headers(|name| headers.get(name)?.to_str().ok());
+        Ok(Some((deserialize(&response.bytes().await?)?, status)))
+    }
+
     /// Get the [`TxStatus`] of a transaction given its [`Txid`]: whether it's confirmed, and where
     ///
     /// It's `None` if the transaction is neither in the chain nor in the mempool. A transaction is

@@ -20,6 +20,7 @@ use std::time::Duration;
 use log::{debug, error, info, trace};
 
 use ureq::config::RedirectAuthHeaders;
+use ureq::http::{HeaderMap, Response};
 use ureq::typestate::WithoutBody;
 use ureq::{Agent, Proxy, RequestBuilder};
 
@@ -151,6 +152,30 @@ impl BlockingClient {
         match self.get_tx(txid) {
             Ok(Some(tx)) => Ok(tx),
             Ok(None) => Err(Error::TransactionNotFound(*txid)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Get a [`Transaction`] given its [`Txid`], with its [`TxStatus`] if the server returns it
+    ///
+    /// It's a single request, while [`get_tx`](Self::get_tx) and
+    /// [`get_tx_status`](Self::get_tx_status) are two. It's `None` if the server doesn't find the
+    /// transaction.
+    ///
+    /// The server returns the block only when it's too deep to be reorged out, so a status is always
+    /// a confirmed one. Without it the transaction may still be confirmed: ask
+    /// [`get_tx_status`](Self::get_tx_status). It's always missing with version 0.12 of the server,
+    /// or older.
+    pub fn get_tx_and_status(
+        &self,
+        txid: &Txid,
+    ) -> Result<Option<(Transaction, Option<TxStatus>)>, Error> {
+        match self.get_with_retry_and_headers(&format!("/tx/{txid}/raw")) {
+            Ok((headers, body)) => {
+                let status = TxStatus::from_headers(|name| headers.get(name)?.to_str().ok());
+                Ok(Some((deserialize(&body)?, status)))
+            }
+            Err(Error::HttpResponse { status: 404, .. }) => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -319,6 +344,11 @@ impl BlockingClient {
     /// Sends a GET request to the given `path`, retrying failed attempts
     /// for retryable error codes until max retries hit.
     fn get_with_retry(&self, path: &str) -> Result<Vec<u8>, Error> {
+        self.get_with_retry_and_headers(path).map(|(_, body)| body)
+    }
+
+    /// Like [`get_with_retry`](Self::get_with_retry), with also the headers of the response.
+    fn get_with_retry_and_headers(&self, path: &str) -> Result<(HeaderMap, Vec<u8>), Error> {
         let mut delay = BASE_BACKOFF_MILLIS;
         let mut attempts = 0;
 
@@ -337,15 +367,16 @@ impl BlockingClient {
     }
 }
 
-/// The body of `response`, or an error if its status isn't 200.
+/// The headers and the body of `response`, or an error if its status isn't 200.
 ///
 /// The body is read in both cases, otherwise the connection can't be used again.
-fn read_body(mut response: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>, Error> {
-    let status = response.status().as_u16();
+fn read_body(response: Response<ureq::Body>) -> Result<(HeaderMap, Vec<u8>), Error> {
+    let (parts, mut body) = response.into_parts();
+    let status = parts.status.as_u16();
     // `with_config` for no limit on the size, which is 10 MB without it
-    let body = response.body_mut().with_config().read_to_vec()?;
+    let body = body.with_config().read_to_vec()?;
     if status == 200 {
-        Ok(body)
+        Ok((parts.headers, body))
     } else {
         let message = String::from_utf8_lossy(&body).into_owned();
         Err(Error::HttpResponse { status, message })

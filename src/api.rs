@@ -149,3 +149,18 @@ pub struct TxStatus {
     pub block_hash: Option<BlockHash>,
     pub block_time: Option<u64>,
 }
+
+#[cfg(any(feature = "blocking", feature = "async"))]
+impl TxStatus {
+    /// The status in the headers of a raw transaction, `header` returns the value of one.
+    ///
+    /// It's `None` if any is missing or invalid, for the caller to ask for the status.
+    pub(crate) fn from_headers<'a>(header: impl Fn(&str) -> Option<&'a str>) -> Option<Self> {
+        Some(TxStatus {
+            confirmed: true,
+            block_height: Some(header("x-block-height")?.parse().ok()?),
+            block_hash: Some(header("x-block-hash")?.parse().ok()?),
+            block_time: Some(header("x-block-time")?.parse().ok()?),
+        })
+    }
+}

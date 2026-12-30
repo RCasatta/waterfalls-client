@@ -20,15 +20,20 @@ struct Request {
 ///
 /// Returns a builder for its URL, and the requests it receives.
 fn serve(responses: &[(u16, &str)]) -> (Builder, Receiver<Request>) {
+    let responses = responses
+        .iter()
+        .map(|(status, body)| (*status, String::new(), body.as_bytes().to_vec()))
+        .collect();
+    serve_with_headers(responses)
+}
+
+/// Like [`serve`], with also some headers, each ending with a new line, between status and body.
+fn serve_with_headers(responses: Vec<(u16, String, Vec<u8>)>) -> (Builder, Receiver<Request>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
-    let responses: Vec<_> = responses
-        .iter()
-        .map(|(status, body)| (*status, body.to_string()))
-        .collect();
     let (sender, receiver) = channel();
     std::thread::spawn(move || {
-        for (status, body) in responses {
+        for (status, headers, body) in responses {
             let (mut stream, _) = listener.accept().unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let request = read_request(&mut reader);
@@ -36,10 +41,11 @@ fn serve(responses: &[(u16, &str)]) -> (Builder, Receiver<Request>) {
             let _ = sender.send(request);
             write!(
                 stream,
-                "HTTP/1.1 {status} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status} x\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             )
             .unwrap();
+            stream.write_all(&body).unwrap();
         }
     });
     (Builder::new(&url), receiver)
@@ -277,6 +283,64 @@ async fn tx_status_async() {
     );
     let target = requests.recv().unwrap().target;
     assert_eq!(target, format!("GET /tx/{txid}/status"));
+}
+
+/// The headers with the block of a raw transaction.
+const BLOCK_HEADERS: &str = "X-Block-Height: 102\r\nX-Block-Hash: 0000000000000000000000000000000000000000000000000000000000000001\r\nX-Block-Time: 7\r\n";
+
+/// The responses for a transaction with its block, without it, with one of the headers missing or
+/// invalid, for an unknown transaction, and an error.
+fn raw_txs() -> Vec<(u16, String, Vec<u8>)> {
+    let raw = bitcoin::consensus::serialize(&tx());
+    let ok = |headers: String| (200, headers, raw.clone());
+    vec![
+        ok(BLOCK_HEADERS.to_string()),
+        ok(String::new()),
+        ok(BLOCK_HEADERS.replace("X-Block-Time: 7\r\n", "")),
+        ok(BLOCK_HEADERS.replace("102", "-1")),
+        (404, String::new(), b"CannotFindTx".to_vec()),
+        (400, String::new(), b"InvalidTxid".to_vec()),
+    ]
+}
+
+#[cfg(feature = "blocking")]
+#[test]
+fn tx_and_status_blocking() {
+    let (builder, requests) = serve_with_headers(raw_txs());
+    let client = builder.build_blocking();
+    let txid = tx().compute_txid();
+    for status in [Some(tx_status(true)), None, None, None] {
+        let result = client.get_tx_and_status(&txid).unwrap();
+        assert_eq!(result, Some((tx(), status)));
+    }
+    assert_eq!(client.get_tx_and_status(&txid).unwrap(), None);
+    let result = client.get_tx_and_status(&txid);
+    assert!(
+        matches!(result, Err(Error::HttpResponse { status: 400, .. })),
+        "{result:?}"
+    );
+    let target = requests.recv().unwrap().target;
+    assert_eq!(target, format!("GET /tx/{txid}/raw"));
+}
+
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn tx_and_status_async() {
+    let (builder, requests) = serve_with_headers(raw_txs());
+    let client = builder.build_async().unwrap();
+    let txid = tx().compute_txid();
+    for status in [Some(tx_status(true)), None, None, None] {
+        let result = client.get_tx_and_status(&txid).await.unwrap();
+        assert_eq!(result, Some((tx(), status)));
+    }
+    assert_eq!(client.get_tx_and_status(&txid).await.unwrap(), None);
+    let result = client.get_tx_and_status(&txid).await;
+    assert!(
+        matches!(result, Err(Error::HttpResponse { status: 400, .. })),
+        "{result:?}"
+    );
+    let target = requests.recv().unwrap().target;
+    assert_eq!(target, format!("GET /tx/{txid}/raw"));
 }
 
 /// The responses for a transaction with a proof, an unknown one, one in the mempool, and the one of

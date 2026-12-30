@@ -8,7 +8,8 @@ single response. It has also some of the endpoints of Esplora: transactions, the
 proofs, block headers, fee estimates and broadcast.
 
 The library is tested with version 0.12 of the server. The older ones don't have the endpoints of
-`get_tx_status` and `get_merkle_proof`.
+`get_tx_status` and `get_merkle_proof`. `get_tx_and_status` works with all of them, but the status is
+returned only by the versions after 0.12.
 
 ## Usage
 
