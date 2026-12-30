@@ -746,6 +746,7 @@ fn test_tx_status_and_merkle_proof_blocking() {
     let unknown = bitcoin::Txid::from_byte_array([1; 32]);
     assert_eq!(client.get_tx_status(&unknown).unwrap(), None);
     assert_eq!(client.get_merkle_proof(&unknown).unwrap(), None);
+    assert_eq!(client.get_tx_and_status(&unknown).unwrap(), None);
 
     let address = test_env.get_new_address(None);
     let txids: Vec<_> = (0..4)
@@ -765,6 +766,10 @@ fn test_tx_status_and_merkle_proof_blocking() {
         assert!(status.confirmed);
         assert_eq!(status.block_hash, Some(tip));
         assert_eq!(status.block_time, Some(header.time.into()));
+        // the block is too recent to be returned with the transaction
+        let (tx, status_with_tx) = client.get_tx_and_status(txid).unwrap().unwrap();
+        assert_eq!(tx.compute_txid(), *txid);
+        assert_eq!(status_with_tx, None);
         let proof = client.get_merkle_proof(txid).unwrap().unwrap();
         assert_eq!(status.block_height, Some(proof.block_height));
         // the coinbase and the 4 transactions
@@ -784,6 +789,7 @@ async fn test_tx_status_and_merkle_proof_async() {
     let unknown = bitcoin::Txid::from_byte_array([1; 32]);
     assert_eq!(client.get_tx_status(&unknown).await.unwrap(), None);
     assert_eq!(client.get_merkle_proof(&unknown).await.unwrap(), None);
+    assert_eq!(client.get_tx_and_status(&unknown).await.unwrap(), None);
 
     let address = test_env.get_new_address(None);
     let txids: Vec<_> = (0..4)
@@ -803,6 +809,10 @@ async fn test_tx_status_and_merkle_proof_async() {
         assert!(status.confirmed);
         assert_eq!(status.block_hash, Some(tip));
         assert_eq!(status.block_time, Some(header.time.into()));
+        // the block is too recent to be returned with the transaction
+        let (tx, status_with_tx) = client.get_tx_and_status(txid).await.unwrap().unwrap();
+        assert_eq!(tx.compute_txid(), *txid);
+        assert_eq!(status_with_tx, None);
         let proof = client.get_merkle_proof(txid).await.unwrap().unwrap();
         assert_eq!(status.block_height, Some(proof.block_height));
         // the coinbase and the 4 transactions
